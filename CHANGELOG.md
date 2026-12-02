@@ -33,6 +33,8 @@ All notable changes to ClipCanvas. The format follows
   at 30,000 clips.
 - Stored images are read without blocking the main process.
 - A copy is not read when the clipboard cannot say whether it is private.
+- Uninstalling ClipCanvas removes its Start with Windows entry. An update
+  keeps it.
 
 ### Removed
 
