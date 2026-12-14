@@ -508,7 +508,7 @@ app.whenReady().then(async () => {
       type: "text", content: "verify-app: a new copy, " + now.toISOString(),
       workspace_id: target.id, source: "clipboard", storage_mode: "inline",
     });
-    win.webContents.send("clip:added", added);
+    win.webContents.send("clip:added", { id: added.id });
     const count = await run(WAIT_COUNT(o.total + 1));
     const after = await run(SNAPSHOT);
     let daysMoved = 0, cardsMoved = 0, cardsKept = 0;
@@ -627,19 +627,19 @@ app.whenReady().then(async () => {
       const base = path.join(store, sub);
       return fs.existsSync(base) ? fs.readdirSync(base, { recursive: true }).filter((f) => String(f).endsWith(".png")).length : 0;
     };
-    const keep = (img) => storeImage({ db: idb, storageDir: store, img, hash: imageHash(img), workspaceId: wsId });
+    const keep = async (img) => storeImage({ db: idb, storageDir: store, img, hash: imageHash(img), workspaceId: wsId });
 
     const wide = picture(1280, 720, 200);
-    const c1 = keep(wide);
+    const c1 = await keep(wide);
     const thumb = nativeImage.createFromPath(path.join(store, c1.thumbnail_path || "none"));
     ok("a wide image is stored with a thumbnail " + THUMB_WIDTH + " px wide",
        fs.existsSync(path.join(store, c1.asset_path)) && !thumb.isEmpty() && thumb.getSize().width === THUMB_WIDTH,
        `${c1.asset_path} + ${c1.thumbnail_path}`);
-    const c2 = keep(wide);
+    const c2 = await keep(wide);
     ok("the same picture copied again is a second clip, not a second file",
        c2.id !== c1.id && c2.asset_path === c1.asset_path && filesIn("images") === 1 && filesIn("thumbs") === 1,
        `${filesIn("images")} picture, ${filesIn("thumbs")} thumbnail`);
-    const c3 = keep(picture(300, 200, 90));
+    const c3 = await keep(picture(300, 200, 90));
     ok("a narrow image needs no thumbnail", c3.thumbnail_path === "" && filesIn("images") === 2 && filesIn("thumbs") === 1);
 
     // As a database from before thumbnails has them: none recorded, none on disk.

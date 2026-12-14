@@ -47,6 +47,13 @@ function writeFile(storageDir, rel, bytes) {
   fs.writeFileSync(full, bytes);
 }
 
+/** writeFile, without holding up the main process while the bytes go to disk. */
+async function writeFileAsync(storageDir, rel, bytes) {
+  const full = path.join(storageDir, rel);
+  await fs.promises.mkdir(path.dirname(full), { recursive: true });
+  await fs.promises.writeFile(full, bytes);
+}
+
 /**
  * Store one captured image as a clip.
  * @param {object} o
@@ -57,9 +64,9 @@ function writeFile(storageDir, rel, bytes) {
  * @param {Buffer} [o.png]       its PNG bytes, when the clipboard already had
  *                               them: saves encoding the picture again
  * @param {number} o.workspaceId
- * @returns {object} the new clip row
+ * @returns {Promise<object>} the new clip row, added once its files are on disk
  */
-function storeImage({ db, storageDir, img, hash, png = null, workspaceId }) {
+async function storeImage({ db, storageDir, img, hash, png = null, workspaceId }) {
   const { width, height } = img.getSize();
   const clip = {
     type: "image",
@@ -90,7 +97,7 @@ function storeImage({ db, storageDir, img, hash, png = null, workspaceId }) {
     `img-${crypto.randomUUID()}.png`,
   ].join("/");
   const bytes = png || img.toPNG();
-  writeFile(storageDir, rel, bytes);
+  await writeFileAsync(storageDir, rel, bytes);
 
   // A thumbnail that cannot be written must not cost the capture: NULL leaves
   // it to ThumbnailBackfill.
@@ -98,7 +105,7 @@ function storeImage({ db, storageDir, img, hash, png = null, workspaceId }) {
   try {
     const thumb = thumbnailOf(img);
     thumbRel = thumb ? thumbPathFor(rel) : "";
-    if (thumb) writeFile(storageDir, thumbRel, thumb);
+    if (thumb) await writeFileAsync(storageDir, thumbRel, thumb);
   } catch (_) {
     thumbRel = null;
   }
