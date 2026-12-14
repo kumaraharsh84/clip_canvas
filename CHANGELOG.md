@@ -25,6 +25,10 @@ All notable changes to ClipCanvas. The format follows
   to choose from.
 - The corner readout shows the zoom level. Draw timings are shown in
   development runs only.
+- The installer leaves out better-sqlite3's source code and the binaries
+  for other platforms: about 23 MB less on disk.
+- Captured pictures are written to disk without holding up the app, and a
+  new copy is announced to the windows by its id alone.
 
 ### Fixed
 
