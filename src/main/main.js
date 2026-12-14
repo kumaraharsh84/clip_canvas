@@ -439,13 +439,21 @@ function captureText(text) {
     file_size_bytes: Buffer.byteLength(text, "utf8"),
     storage_mode: "inline",
   });
-  broadcast("clip:added", clip);
+  announceClip(clip);
 }
 
 /** The picture, its thumbnail and the clip row: images.js. */
-function captureImage(img, hash, png) {
-  const clip = storeImage({ db, storageDir, img, hash, png, workspaceId: activeWorkspaceId });
-  broadcast("clip:added", clip);
+async function captureImage(img, hash, png) {
+  announceClip(await storeImage({ db, storageDir, img, hash, png, workspaceId: activeWorkspaceId }));
+}
+
+/**
+ * Tell the windows a clip was added. Only its id: the canvas reloads the day
+ * it lands in, so the text itself -- possibly megabytes -- need not be copied
+ * to every window on every copy.
+ */
+function announceClip(clip) {
+  broadcast("clip:added", { id: clip.id });
 }
 
 /** Send an event to every open window. */
