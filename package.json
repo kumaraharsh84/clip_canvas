@@ -66,7 +66,10 @@
     "copyright": "Copyright © 2026 kumar",
     "files": [
       "src/**/*",
-      "package.json"
+      "package.json",
+      "!node_modules/better-sqlite3/{deps,src,build}/**",
+      "!node_modules/better-sqlite3/prebuilds/{darwin,linux}*",
+      "!node_modules/better-sqlite3/binding.gyp"
     ]
   }
 }
