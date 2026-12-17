@@ -113,6 +113,7 @@ function run() {
         VALUES (new.id, new.title, CASE WHEN new.type = 'image' THEN '' ELSE new.content END, new.tags, new.source);
       END;
       UPDATE clips SET category = NULL, category_v = 0;
+      ALTER TABLE clips DROP COLUMN copy_times;
       DROP INDEX idx_clips_day_counts;
       CREATE INDEX idx_clips_day_category
         ON clips(workspace_id, deleted_at, is_archived, year, month, day, category);
@@ -125,8 +126,10 @@ function run() {
     ok("update trigger now fires only on indexed columns", /AFTER\s+UPDATE\s+OF/i.test(trig));
     const missing = db2.db.prepare("SELECT COUNT(*) n FROM clips WHERE category IS NULL OR category_v <> ?").get(CLASSIFIER_VERSION).n;
     ok("every clip got a category", missing === 0, `${missing} missing`);
-    ok("schema versions 6, 7 and 8 recorded",
-       db2.db.prepare("SELECT COUNT(*) n FROM schema_version WHERE version IN (6, 7, 8)").get().n === 3);
+    ok("schema versions 6 to 9 recorded",
+       db2.db.prepare("SELECT COUNT(*) n FROM schema_version WHERE version BETWEEN 6 AND 9").get().n === 4);
+    ok("clips from before copy times were kept count as copied once",
+       db2.searchClips({ query: "tests", workspaceId: ws })[0].copy_times === null);
     const idx = db2.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_clips_day_%'").all().map((r) => r.name);
     ok("the day-count index replaced the older one", idx.join() === "idx_clips_day_counts", idx.join(", "));
 
@@ -186,12 +189,12 @@ function run() {
     db.close();
   }
 
-  // ── 5. Storage figures and the duplicate check ────────────────────────────
-  console.log("\n-- storage figures and the duplicate check --");
+  // ── 5. Storage figures ────────────────────────────────────────────────────
+  console.log("\n-- storage figures --");
   {
     const db = fresh("stats");
     const ws = db.listWorkspaces()[0].id;
-    const note = db.addClip({ type: "text", content: "first note", workspace_id: ws });
+    db.addClip({ type: "text", content: "first note", workspace_id: ws });
     db.addClip({ type: "image", content: null, workspace_id: ws, file_size_bytes: 1000 });
     db.addClip({ type: "image", content: null, workspace_id: ws, file_size_bytes: 500 });
     const gone = db.addClip({ type: "image", content: null, workspace_id: ws, file_size_bytes: 9999 });
@@ -203,17 +206,81 @@ function run() {
     const statPlans = plansOf(db, () => db.getStorageStats());
     ok("storage figures are answered from an index alone",
        statPlans.length === 1 && /COVERING INDEX/.test(statPlans[0]), statPlans.join(" || "));
+    db.close();
+  }
 
-    ok("the same text copied again at once is a duplicate", !!db.findRecentDuplicate(ws, "text", "first note"));
-    ok("different text is not", !db.findRecentDuplicate(ws, "text", "second note"));
-    ok("nor the same text in another workspace", !db.findRecentDuplicate(ws + 1000, "text", "first note"));
-    for (let i = 0; i < 40; i++) db.addClip({ type: "text", content: "filler " + i, workspace_id: ws });
-    ok("nor the same text once many copies have followed it", !db.findRecentDuplicate(ws, "text", "first note"));
-    const again = db.addClip({ type: "text", content: "first note", workspace_id: ws });
-    ok("a fresh copy of it is a duplicate again", !!db.findRecentDuplicate(ws, "text", "first note"));
-    at(db, again.id, new Date(Date.now() - 60000));
-    ok("but not a minute later", !db.findRecentDuplicate(ws, "text", "first note"));
-    void note;
+  // ── 5b. One card per text per day ─────────────────────────────────────────
+  // The clock is set, not read: near midnight "a minute ago" is another day.
+  console.log("\n-- one card per text per day --");
+  {
+    const db = fresh("repeats");
+    const ws = db.listWorkspaces()[0].id;
+    const RealDate = Date;
+    let clock = new RealDate(2026, 5, 10, 9, 15, 0).getTime();
+    global.Date = class extends RealDate {
+      constructor(...a) { if (a.length) super(...a); else super(clock); }
+      static now() { return clock; }
+    };
+    try {
+      const set = (day, h, m, s = 0) => { clock = new RealDate(2026, 5, day, h, m, s).getTime(); };
+      const secs = () => Math.floor(clock / 1000);
+      const copy = (content, o = {}) => db.addTextCopy({ type: "text", content, workspace_id: ws, ...o });
+      const cards = (day) => db.getClipsForDays({ workspaceId: ws, days: [{ year: 2026, month: 6, day }] })[0].clips;
+      const sig = () => JSON.stringify(db.getDayCounts({ workspaceId: ws }).map((r) => [r.n, r.t1, r.v, r.dv, r.ts]));
+
+      const first = copy("same words");
+      const t1 = secs();
+      ok("a text copied once has no list of times", first.copy_times === null);
+      set(10, 9, 15, 2);
+      ok("the same text again within 3 seconds is the same copy", copy("same words") === null && cards(10).length === 1);
+
+      db.updateClip(first.id, { is_starred: 1, is_pinned: 1, title: "kept" });
+      set(10, 11, 0);
+      copy("something between");
+      set(10, 14, 30);
+      const t2 = secs();
+      const before = sig();
+      const second = copy("same words");
+      ok("copied again that day it is the same card, moved to the new time",
+         second.id === first.id && second.created_at === t2 && second.hour === 14 && cards(10).length === 2);
+      ok("in the order of the last copy", cards(10).map((c) => c.content).join() === "something between,same words");
+      ok("with every time it was copied", JSON.stringify(second.copy_times) === JSON.stringify([t1, t2]));
+      ok("and its star, pin and title", second.is_starred === 1 && second.is_pinned === 1 && second.title === "kept");
+      ok("the day is seen to have changed", sig() !== before);
+
+      // Two different texts copied again in one second: the newest time and
+      // the count stay the same, and the canvas must still notice the second.
+      const mid = sig();
+      copy("something between");
+      ok("also when another card moved in that same second", sig() !== mid);
+
+      set(10, 18, 5);
+      ok("a third copy is counted too", copy("same words").copy_times.length === 3);
+      ok("it is found once by search", db.searchClips({ query: "same", workspaceId: ws }).length === 1);
+      ok("a text that differs by one space is another card",
+         copy("same words ").id !== first.id && cards(10).length === 3);
+      ok("so is the same text in another workspace",
+         copy("same words", { workspace_id: db.createWorkspace("Other").id }).id !== first.id);
+
+      set(11, 0, 1);
+      const next = copy("same words");
+      ok("the next day it is a new card, and the day before keeps its own",
+         next.id !== first.id && next.copy_times === null && cards(10).length === 3 && cards(11).length === 1);
+
+      db.deleteClips([next.id]);
+      set(11, 8, 0);
+      const anew = copy("same words");
+      ok("a card in Trash stays there: the next copy is a new card", anew.id !== next.id && !anew.deleted_at);
+      db.updateClip(anew.id, { is_archived: 1 });
+      set(11, 8, 30);
+      ok("and so does an archived one", copy("same words").id !== anew.id && cards(11).length === 1);
+
+      const plan = plansOf(db, () => db.findTextOfDay(ws, "text", "same words", new Date()));
+      ok("the card is looked for among that day's clips only",
+         plan.length === 1 && /day=\?/.test(plan[0]), plan.join(" || "));
+    } finally {
+      global.Date = RealDate;
+    }
     db.close();
   }
 

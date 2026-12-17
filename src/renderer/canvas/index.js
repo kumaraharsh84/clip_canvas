@@ -74,6 +74,7 @@ function mountTimeCanvas(host, opts = {}) {
   let layoutGen = 0;
   let idleWaiters = [];
   let lastError = null;
+  let selectedClip = null;    // the selected row as last shown, to notice it being copied again
 
   // ── Frame loop ─────────────────────────────────────────────────────────────
   function invalidate() {
@@ -276,6 +277,10 @@ function mountTimeCanvas(host, opts = {}) {
     loaded.set(d.dayId, { day: d, clips: clips.length, seen: performance.now(), fit });
     loadedClips += clips.length;
     raiseMaxZoom(fit.maxZoom);
+
+    // The selected clip, copied again: its card moved, so show it as it is now.
+    const leaf = selectedClip && findLeafByKey(d, "c" + selectedClip.id);
+    if (leaf && leaf.clip.created_at !== selectedClip.created_at) select(leaf);
   }
 
   function unload(d) {
@@ -397,6 +402,7 @@ function mountTimeCanvas(host, opts = {}) {
   function select(node) {
     const clipNode = node && node.clip ? node : null;
     renderer.selectedKey = clipNode ? clipNode.key : null;
+    selectedClip = clipNode ? clipNode.clip : null;
     invalidate();
     if (opts.onSelect) opts.onSelect(clipNode ? clipNode.clip : null, clipNode);
   }

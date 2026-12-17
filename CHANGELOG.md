@@ -18,6 +18,9 @@ All notable changes to ClipCanvas. The format follows
 
 - Electron 45. The clipboard watcher and *Copy back* use its asynchronous
   clipboard.
+- Text copied more than once in a day is one card, at the time of the last copy.
+  The card shows how many times, and its details list them all. Copies made
+  before this version stay as they are.
 - Identical pictures are stored once, however often they are copied.
 - A search that matches more than 1,000 clips is ranked among its newest
   1,000 matches.

@@ -430,8 +430,7 @@ function createWatcher() {
 
 function captureText(text) {
   const type = classify(text);
-  if (db.findRecentDuplicate(activeWorkspaceId, type, text)) return;
-  const clip = db.addClip({
+  const clip = db.addTextCopy({
     type,
     content: text,
     workspace_id: activeWorkspaceId,
@@ -439,7 +438,7 @@ function captureText(text) {
     file_size_bytes: Buffer.byteLength(text, "utf8"),
     storage_mode: "inline",
   });
-  announceClip(clip);
+  if (clip) announceClip(clip);
 }
 
 /** The picture, its thumbnail and the clip row: images.js. */
@@ -448,7 +447,7 @@ async function captureImage(img, hash, png) {
 }
 
 /**
- * Tell the windows a clip was added. Only its id: the canvas reloads the day
+ * Tell the windows a clip was added, or copied again. Only its id: the canvas reloads the day
  * it lands in, so the text itself -- possibly megabytes -- need not be copied
  * to every window on every copy.
  */

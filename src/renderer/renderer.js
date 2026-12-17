@@ -35,7 +35,7 @@
     infoPath: $("info-path"), infoTitle: $("info-title"),
     infoMeta: $("info-meta"), infoCats: $("info-cats"),
     dType: $("d-type"), dWhen: $("d-when"), dTitle: $("d-title"),
-    dBody: $("d-bodywrap"), dMeta: $("d-meta"), dClose: $("d-close"),
+    dBody: $("d-bodywrap"), dMeta: $("d-meta"), dClose: $("d-close"), dCopies: $("d-copies"),
     dCopy: $("d-copy"), dStar: $("d-star"), dPin: $("d-pin"),
     dArchive: $("d-archive"), dDelete: $("d-delete"), dRestore: $("d-restore"),
   };
@@ -213,6 +213,7 @@
       el.infoTitle.textContent = "";
       el.infoTitle.append(swatch(d.color), " " + d.title);
       const lines = [d.when];
+      if (d.copies.length) lines.push(`copied ${d.copies.length} times that day`);
       if (d.chars != null) {
         lines.push(`${d.chars.toLocaleString()} chars · ${d.lines.toLocaleString()} lines` +
                    (d.columns > 1 ? ` · ${d.columns} columns` : ""));
@@ -271,6 +272,9 @@
     el.dType.style.borderColor = d ? d.color + "66" : "";
     el.dWhen.textContent = d ? d.when : "";
     el.dTitle.value = clip.title || "";
+    const copies = d ? d.copies : [];
+    el.dCopies.hidden = !copies.length;
+    el.dCopies.textContent = copies.length ? `Copied ${copies.length} times: ${copies.join(" · ")}` : "";
 
     el.dStar.classList.toggle("on", !!clip.is_starred);
     el.dPin.classList.toggle("on", !!clip.is_pinned);
@@ -360,6 +364,7 @@
         <div class="r-head">
           <span class="pill">${esc(c.type)}</span>
           ${c.is_archived ? '<span class="pill">archived</span>' : ""}
+          ${c.copy_times ? `<span class="pill">×${c.copy_times.length}</span>` : ""}
           <span class="r-when">${whenText(c.created_at)}</span>
         </div>
         <div class="r-body">${esc(oneLine(c))}</div>

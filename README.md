@@ -24,7 +24,9 @@ folders; you zoom in.
 - **The whole clip.** Every card holds its complete text, never a two-line
   preview. Long clips are small until you zoom in, and then every line is
   readable.
-- **When, on every card.** Each clip shows the time you copied it.
+- **When, on every card.** Each clip shows the time you copied it. Copy the
+  same text again that day and its card moves to the new time, marked ×2, ×3…;
+  its details list every time.
 - **Colour says what it is.** Prose, short snippets, links and images each have
   a colour, and so does code in each language: JavaScript, Python, SQL, HTML,
   CSS, JSON / config and shell.
@@ -114,7 +116,8 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
   one after another, so a copy is never captured twice. Images are checked first and saved as PNG under
   `storage/images/YYYY/MM/`, with a 512 px thumbnail beside them for the
   zoomed-out canvas; the same picture copied twice is two clips and one
-  file. Text is classified as a link, code or prose and stored in SQLite. Whatever is already on the clipboard when the app starts is
+  file. Text is classified as a link, code or prose and stored in SQLite, as
+  one card per text per day. Whatever is already on the clipboard when the app starts is
   not captured, and neither is anything a password manager marks as private.
   Capture can be paused from the tray or the top bar.
 - **Storage.** [better-sqlite3](https://github.com/WiseLibs/better-sqlite3),

@@ -572,6 +572,52 @@ app.whenReady().then(async () => {
       await run(`(() => { const s = document.getElementById("search"); s.value = ""; })()`);
     }
 
+    // ── 3c. The same text copied again that day ───────────────────────────
+    console.log("\n-- the same text copied again --");
+    {
+      const text = "verify-app: copied three times, " + now.toISOString();
+      const clip = { type: "text", content: text, workspace_id: target.id, source: "clipboard", storage_mode: "inline" };
+      const one = db.addTextCopy(clip);
+      // As if the first copies were made earlier: the app ignores a repeat
+      // within 3 seconds, and this need not wait for it.
+      const earlier = (id, secs) => db.db.prepare("UPDATE clips SET created_at = created_at - ? WHERE id = ?").run(secs, id);
+      earlier(one.id, 20);
+      win.webContents.send("clip:added", { id: one.id });
+      await new Promise((r) => setTimeout(r, 900));
+      const total = await run(`window.__tc.getTree().count`);
+      await run(REVEAL(db.getClipById(one.id)));
+      const shownBefore = await run(`document.getElementById("d-copies").hidden`);
+
+      db.addTextCopy(clip);
+      earlier(one.id, 10);
+      db.addTextCopy(clip);
+      win.webContents.send("clip:added", { id: one.id });
+      await new Promise((r) => setTimeout(r, 1500));
+      const seen = await run(`(async () => {
+        await window.__tc.whenIdle();
+        const leaves = [];
+        (function walk(n) { if (n.clip) leaves.push(n); else n.children.forEach(walk); })(window.__tc.getTree());
+        const same = leaves.filter((n) => n.clip.content === ${JSON.stringify(text)});
+        const c = document.getElementById("d-copies");
+        return { cards: same.length, label: same[0] && same[0].copiesLabel, total: window.__tc.getTree().count,
+                 selected: window.__tc.renderer.selectedKey, hidden: c.hidden, text: c.textContent };
+      })()`);
+      ok("it stays one card, marked with how many times", seen.cards === 1 && seen.label === "×3" && seen.total === total,
+         JSON.stringify({ cards: seen.cards, label: seen.label }));
+      ok("the open details follow it and list every time",
+         shownBefore && !seen.hidden && seen.selected === "c" + one.id && /^Copied 3 times: .+ · .+ · .+/.test(seen.text), seen.text);
+      await run(`(async () => {
+        const n = [];
+        (function walk(k) { if (k.clip) n.push(k); else k.children.forEach(walk); })(window.__tc.getTree());
+        window.__tc.flyTo(n.find((k) => k.key === "c${one.id}"));
+        await new Promise((r) => setTimeout(r, 900));
+      })()`);
+      await shot("copied-again");
+      db.deleteClips([one.id]);
+      win.webContents.send("clip:added", { id: one.id });
+      await run(`window.__tc.select(null)`);
+    }
+
     // ── 4. Search reveals a clip whose day was not loaded ─────────────────
     await run(`(async () => { window.__tc.fitAll(false); await window.__tc.whenIdle(); })()`);
     const far = db.db.prepare(

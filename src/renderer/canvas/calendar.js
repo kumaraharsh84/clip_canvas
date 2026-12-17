@@ -165,17 +165,18 @@ function clearCounts(n) {
   n.tsMin = Infinity;
   n.tsMax = -Infinity;
   n.version = 0;
+  n.timeSum = 0;
   n.sig = "0";
   n.avgRgb = BG.slice();
   n.heat = null;
 }
 
 /**
- * Apply getDayCounts rows: {year, month, day, category, n, t0, t1, v, dv}.
+ * Apply getDayCounts rows: {year, month, day, category, n, t0, t1, ts, v, dv}.
  * Each day gets its count, per-category counts, time span (ms), a heat colour,
  * and `sig` -- a signature that changes whenever any clip of that day is
- * added, edited, trashed or restored, which is how index.js knows a loaded day
- * went stale.
+ * added, edited, moved to a later time, trashed or restored, which is how
+ * index.js knows a loaded day went stale.
  */
 function applyCounts(root, rows) {
   for (const day of root.dayIndex.values()) clearCounts(day);
@@ -192,12 +193,13 @@ function applyCounts(root, rows) {
     if (t0 < day.tsMin) day.tsMin = t0;
     if (t1 > day.tsMax) day.tsMax = t1;
     day.version = Math.max(day.version, Number(r.v) || 0, Number(r.dv) || 0);
+    day.timeSum += Number(r.ts) || 0;
   }
 
   let maxDay = 1;
   for (const day of root.dayIndex.values()) {
     if (!day.count) continue;
-    day.sig = day.count + ":" + day.tsMax + ":" + day.version;
+    day.sig = day.count + ":" + day.tsMax + ":" + day.version + ":" + day.timeSum;
     day.avgRgb = catMix(day.cats);
     if (day.count > maxDay) maxDay = day.count;
   }

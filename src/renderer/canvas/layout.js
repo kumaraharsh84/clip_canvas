@@ -110,6 +110,8 @@ function clipLeaf(clip, d, t, parent) {
   leaf.clip = clip;
   leaf.ts = ts;
   leaf.timeLabel = clockLabel(d);
+  // The same text copied several times that day is one card, at the last time.
+  leaf.copiesLabel = clip.copy_times && clip.copy_times.length > 1 ? "×" + clip.copy_times.length : "";
   leaf.cat = cat;
   leaf.block = block.css;
   leaf.blockRgb = block.rgb;

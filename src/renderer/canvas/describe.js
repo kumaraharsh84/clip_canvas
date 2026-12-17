@@ -56,6 +56,8 @@ function describeNode(n) {
       category: n.cat.label,
       color: n.cat.ink,
       time: n.timeLabel,
+      // Every time it was copied that day, oldest first; empty for once.
+      copies: n.copiesLabel ? c.copy_times.map(clockLabel) : [],
       when: when.toLocaleString(undefined, {
         weekday: "short", day: "numeric", month: "short", year: "numeric",
         hour: "numeric", minute: "2-digit", second: "2-digit",

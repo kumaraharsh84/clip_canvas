@@ -18,7 +18,7 @@ test/
 | `verify-hotkey.js` | Node | The global shortcut: its defaults, which combinations may be chosen, the canonical form it is saved in, and which one is used when others are taken |
 | `verify-ipc.js` | Node | That the channels the main process answers, the preload's allow-list, and the events sent and listened for all agree |
 | `verify-asset-protocol.js` | Node | The `clip-asset://` handler: serves stored images with the headers the canvas needs, and nothing outside the storage folder, however the path is spelled |
-| `verify-db.js` | Electron | The migrations since schema v5, stored categories, the per-day queries the canvas loads through, storage figures, the duplicate check, search on a broad query, one file for identical pictures, and the query plans of everything that runs on every copy; `--live` also migrates a copy of your database |
+| `verify-db.js` | Electron | The migrations since schema v5, stored categories, the per-day queries the canvas loads through, storage figures, one card per text per day, search on a broad query, one file for identical pictures, and the query plans of everything that runs on every copy; `--live` also migrates a copy of your database |
 | `verify-app.js` | Electron | The whole app — database, IPC, preload, renderer, canvas — against a **copy** of your database, or against synthetic clips when there is none (a fresh clone, CI, or `--synthetic`): opens on today, loads a year, a new copy moves nothing else, search reveals a clip, thumbnails and text render, the Settings window records, refuses and resets a shortcut, and the watcher can run on this Electron's clipboard |
 | `capture-demo.js` | Electron | The README screenshots, taken from the demo page and its synthetic clips |
 

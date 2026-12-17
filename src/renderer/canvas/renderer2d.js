@@ -418,7 +418,8 @@ class Renderer2D {
   }
 
   /**
-   * Category title on the left, the time it was copied on the right. When the
+   * Category title on the left, the time it was copied on the right, and before
+   * it how many times ("×3") if that was more than once. When the
    * header is too small to read it becomes a coloured dash -- which is how the
    * reference's filenames read from a distance.
    */
@@ -462,6 +463,12 @@ class Renderer2D {
         ctx.fillStyle = this.theme.time;
         ctx.fillText(n.timeLabel, sx + sw - padPx - tw, cy);
         room -= tw + px * 0.8;
+        const cw = n.copiesLabel ? ctx.measureText(n.copiesLabel).width : 0;
+        if (cw && cw + px < room) {
+          ctx.fillStyle = cat.ink;
+          ctx.fillText(n.copiesLabel, sx + padPx + room - cw, cy);
+          room -= cw + px * 0.8;
+        }
       }
     }
     if (room > px) {

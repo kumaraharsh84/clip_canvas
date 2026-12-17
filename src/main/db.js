@@ -24,7 +24,7 @@
 //    runs on every copy or every frame must be answered from an index that
 //    holds all the columns it reads, or must look at a handful of rows.
 //    Measured at 30,000 clips (136 MB): 300-1,700 ms from the table, 2-20 ms
-//    the other way. See getDayCounts, getClipsForDays, findRecentDuplicate
+//    the other way. See getDayCounts, getClipsForDays, findTextOfDay
 //    and getStorageStats.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -33,12 +33,12 @@ const fs = require("fs");
 const Database = require("better-sqlite3");
 const { categorize, CLASSIFIER_VERSION } = require("./classifyText");
 
-const SCHEMA_VERSION = 8;
+const SCHEMA_VERSION = 9;
 const SEARCH_LIMIT_MAX = 200;       // results per search
 const SEARCH_RECENT_MATCHES = 1000; // a query matching more clips than this is ranked among its newest
 const DAY_REQUEST_MAX_DAYS = 400;     // days per getClipsForDays call
 const DAY_REQUEST_MAX_CLIPS = 20000;  // clips per getClipsForDays call
-const RECENT_ROWS = 16;               // newest rows findRecentDuplicate looks at
+const SAME_COPY_SECONDS = 3;          // the same text again this soon is one copy: some apps write the clipboard twice
 
 // Rebuilds a clip's search entry. Only on the columns the index reads: an
 // unqualified AFTER UPDATE fired on every star, pin, archive and category
@@ -161,6 +161,9 @@ class ClipDatabase {
     // that produced it -- see backfillCategories().
     addColumn("clips", "category", "TEXT DEFAULT NULL");
     addColumn("clips", "category_v", "INTEGER NOT NULL DEFAULT 0");
+    // v9: every time this text was copied that day, as a JSON array of Unix
+    // seconds, oldest first. NULL: once, at created_at. See addTextCopy().
+    addColumn("clips", "copy_times", "TEXT DEFAULT NULL");
 
     db.exec(`
       CREATE INDEX IF NOT EXISTS idx_boards_workspace ON boards(workspace_id, name);
@@ -390,8 +393,9 @@ class ClipDatabase {
    * Clip counts per calendar day and category -- all the Time Canvas needs to
    * draw the whole calendar without loading a single clip. `t0`/`t1` are the
    * first and last created_at of the day (Unix seconds); `v` and `dv` change
-   * whenever a clip of that day is edited or trashed, so the canvas can tell
-   * which loaded days are stale.
+   * whenever a clip of that day is edited or trashed, and `ts` (the sum of the
+   * created_at) when one moves to a later time, so the canvas can tell which
+   * loaded days are stale.
    *
    * Runs after every capture. With the default filter it is answered from
    * idx_clips_day_counts alone; a column added here must be added there.
@@ -402,7 +406,7 @@ class ClipDatabase {
       SELECT c.year AS year, c.month AS month, c.day AS day,
              COALESCE(c.category, c.type) AS category,
              COUNT(*) AS n,
-             MIN(c.created_at) AS t0, MAX(c.created_at) AS t1,
+             MIN(c.created_at) AS t0, MAX(c.created_at) AS t1, SUM(c.created_at) AS ts,
              MAX(COALESCE(c.updated_at, c.created_at)) AS v,
              MAX(c.deleted_at) AS dv
         FROM clips c ${sql} ${sql ? "AND" : "WHERE"} c.year IS NOT NULL
@@ -576,20 +580,42 @@ class ClipDatabase {
   }
 
   /**
-   * Has this exact content already been captured in the last few seconds?
-   * Runs on every text copy, so it looks only at the newest rows: ids grow
-   * with time, and a clip from the last 3 seconds is among them. Comparing
-   * `content` across the table read every clip.
+   * Record a copy of some text. One text has one card per day: copied again
+   * the same day, its card moves to the new time and keeps every earlier one
+   * in copy_times, with its star, pin and title. On another day it is a new
+   * card. Only exactly the same text counts as the same.
+   * @returns {object|null} the clip row, or null when this is the copy already
+   *                        recorded (SAME_COPY_SECONDS)
    */
-  findRecentDuplicate(workspaceId, type, content, withinSeconds = 3) {
+  addTextCopy(clip) {
+    const d = new Date();
+    const now = Math.floor(d.getTime() / 1000);
+    const card = this.findTextOfDay(clip.workspace_id, clip.type, clip.content, d);
+    if (!card) return this.addClip(clip);
+    if (Math.abs(now - card.created_at) < SAME_COPY_SECONDS) return null;
+
+    const times = copyTimes(card.copy_times) || [card.created_at];
+    this.db.prepare(
+      "UPDATE clips SET created_at = ?, updated_at = ?, hour = ?, copy_times = ? WHERE id = ?"
+    ).run(now, now, d.getHours(), JSON.stringify([...times, now]), card.id);
+    return this.getClipById(card.id);
+  }
+
+  /**
+   * The card this exact text already has on the calendar day of `date`, or
+   * null. Not one in Trash or the archive: those were put away, and a new copy
+   * must show. Runs on every text copy, so it reads that day's clips only; the
+   * "+" keeps the planner from walking the whole history in time order.
+   */
+  findTextOfDay(workspaceId, type, content, date) {
     if (content == null) return null;
     return this.db.prepare(`
-      SELECT id FROM clips
-       WHERE id IN (SELECT id FROM clips ORDER BY id DESC LIMIT ${RECENT_ROWS})
-         AND workspace_id IS ? AND type = ? AND content = ?
-         AND created_at >= strftime('%s','now') - ?
-       LIMIT 1
-    `).get(workspaceId ?? null, type, content, withinSeconds);
+      SELECT id, created_at, copy_times FROM clips
+       WHERE workspace_id IS ? AND deleted_at IS NULL AND is_archived = 0
+         AND year = ? AND month = ? AND day = ?
+         AND type = ? AND content = ?
+       ORDER BY +created_at DESC LIMIT 1
+    `).get(workspaceId ?? null, date.getFullYear(), date.getMonth() + 1, date.getDate(), type, content) || null;
   }
 
   updateClip(id, patch = {}) {
@@ -722,14 +748,25 @@ class ClipDatabase {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
-/** Rows come back with tags as a JSON string; give the renderer an array. */
+/** Rows come back with tags and copy_times as JSON strings; give the renderer arrays. */
 function hydrate(row) {
   if (!row) return row;
   let tags = [];
   if (row.tags) {
     try { tags = JSON.parse(row.tags); } catch (_) { tags = []; }
   }
-  return { ...row, tags: Array.isArray(tags) ? tags : [] };
+  return { ...row, tags: Array.isArray(tags) ? tags : [], copy_times: copyTimes(row.copy_times) };
+}
+
+/** The stored copy_times as an array, or null for a text copied once. */
+function copyTimes(json) {
+  if (!json) return null;
+  try {
+    const times = JSON.parse(json);
+    return Array.isArray(times) && times.length ? times : null;
+  } catch (_) {
+    return null;
+  }
 }
 
 /**

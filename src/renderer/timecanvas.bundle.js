@@ -1315,6 +1315,8 @@
       leaf.clip = clip;
       leaf.ts = ts;
       leaf.timeLabel = clockLabel(d);
+      // The same text copied several times that day is one card, at the last time.
+      leaf.copiesLabel = clip.copy_times && clip.copy_times.length > 1 ? "×" + clip.copy_times.length : "";
       leaf.cat = cat;
       leaf.block = block.css;
       leaf.blockRgb = block.rgb;
@@ -1902,17 +1904,18 @@
       n.tsMin = Infinity;
       n.tsMax = -Infinity;
       n.version = 0;
+      n.timeSum = 0;
       n.sig = "0";
       n.avgRgb = BG.slice();
       n.heat = null;
     }
 
     /**
-     * Apply getDayCounts rows: {year, month, day, category, n, t0, t1, v, dv}.
+     * Apply getDayCounts rows: {year, month, day, category, n, t0, t1, ts, v, dv}.
      * Each day gets its count, per-category counts, time span (ms), a heat colour,
      * and `sig` -- a signature that changes whenever any clip of that day is
-     * added, edited, trashed or restored, which is how index.js knows a loaded day
-     * went stale.
+     * added, edited, moved to a later time, trashed or restored, which is how
+     * index.js knows a loaded day went stale.
      */
     function applyCounts(root, rows) {
       for (const day of root.dayIndex.values()) clearCounts(day);
@@ -1929,12 +1932,13 @@
         if (t0 < day.tsMin) day.tsMin = t0;
         if (t1 > day.tsMax) day.tsMax = t1;
         day.version = Math.max(day.version, Number(r.v) || 0, Number(r.dv) || 0);
+        day.timeSum += Number(r.ts) || 0;
       }
 
       let maxDay = 1;
       for (const day of root.dayIndex.values()) {
         if (!day.count) continue;
-        day.sig = day.count + ":" + day.tsMax + ":" + day.version;
+        day.sig = day.count + ":" + day.tsMax + ":" + day.version + ":" + day.timeSum;
         day.avgRgb = catMix(day.cats);
         if (day.count > maxDay) maxDay = day.count;
       }
@@ -2076,6 +2080,8 @@
           category: n.cat.label,
           color: n.cat.ink,
           time: n.timeLabel,
+          // Every time it was copied that day, oldest first; empty for once.
+          copies: n.copiesLabel ? c.copy_times.map(clockLabel) : [],
           when: when.toLocaleString(undefined, {
             weekday: "short", day: "numeric", month: "short", year: "numeric",
             hour: "numeric", minute: "2-digit", second: "2-digit",
@@ -2766,7 +2772,8 @@
       }
 
       /**
-       * Category title on the left, the time it was copied on the right. When the
+       * Category title on the left, the time it was copied on the right, and before
+       * it how many times ("×3") if that was more than once. When the
        * header is too small to read it becomes a coloured dash -- which is how the
        * reference's filenames read from a distance.
        */
@@ -2810,6 +2817,12 @@
             ctx.fillStyle = this.theme.time;
             ctx.fillText(n.timeLabel, sx + sw - padPx - tw, cy);
             room -= tw + px * 0.8;
+            const cw = n.copiesLabel ? ctx.measureText(n.copiesLabel).width : 0;
+            if (cw && cw + px < room) {
+              ctx.fillStyle = cat.ink;
+              ctx.fillText(n.copiesLabel, sx + padPx + room - cw, cy);
+              room -= cw + px * 0.8;
+            }
           }
         }
         if (room > px) {
@@ -3797,6 +3810,7 @@
       let layoutGen = 0;
       let idleWaiters = [];
       let lastError = null;
+      let selectedClip = null;    // the selected row as last shown, to notice it being copied again
 
       // ── Frame loop ─────────────────────────────────────────────────────────────
       function invalidate() {
@@ -3999,6 +4013,10 @@
         loaded.set(d.dayId, { day: d, clips: clips.length, seen: performance.now(), fit });
         loadedClips += clips.length;
         raiseMaxZoom(fit.maxZoom);
+
+        // The selected clip, copied again: its card moved, so show it as it is now.
+        const leaf = selectedClip && findLeafByKey(d, "c" + selectedClip.id);
+        if (leaf && leaf.clip.created_at !== selectedClip.created_at) select(leaf);
       }
 
       function unload(d) {
@@ -4120,6 +4138,7 @@
       function select(node) {
         const clipNode = node && node.clip ? node : null;
         renderer.selectedKey = clipNode ? clipNode.key : null;
+        selectedClip = clipNode ? clipNode.clip : null;
         invalidate();
         if (opts.onSelect) opts.onSelect(clipNode ? clipNode.clip : null, clipNode);
       }
