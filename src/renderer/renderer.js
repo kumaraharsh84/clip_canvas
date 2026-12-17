@@ -12,8 +12,8 @@
 // down to tc.refresh() or tc.setSource() -- never "reload everything".
 //
 // Navigation keys (F, T, +/-, arrows, Backspace) belong to the canvas
-// controls. This file handles app-level keys: "/" to search, Ctrl+, for
-// Settings, Escape to close.
+// controls. This file handles app-level keys: "/" to search, Delete to move
+// the selected clip to Trash, Ctrl+, for Settings, Escape to close.
 // ─────────────────────────────────────────────────────────────────────────────
 
 (function () {
@@ -309,6 +309,18 @@
     tc.select(null);
   }
 
+  /**
+   * Move the selected clip to Trash: the Delete button and the Delete key.
+   * Deselects first, so a second press finds nothing to delete.
+   */
+  async function deleteSelected() {
+    if (!selected || selected.deleted_at) return;
+    const { id } = selected;
+    deselect();
+    await api.clips.remove([id]);
+    refreshSoon();
+  }
+
   // ── Search ─────────────────────────────────────────────────────────────────
   // Runs as you type (fts5 prefix-matches the last word, see db.ftsQuery).
   // Enter opens the highlighted result; arrows move the highlight.
@@ -370,6 +382,7 @@
     const hit = hits[i];
     if (!hit) return;
     closeResults();
+    el.search.blur(); // keys now act on the clip, not on the search text
     if (!matchesFilter(hit, el.filter.value)) {
       el.filter.value = "all";
       await resource();
@@ -443,12 +456,7 @@
       flash(el.dCopy, "Copied");
     });
 
-    el.dDelete.addEventListener("click", async () => {
-      if (!selected) return;
-      await api.clips.remove([selected.id]);
-      deselect();
-      refreshSoon();
-    });
+    el.dDelete.addEventListener("click", deleteSelected);
 
     el.dRestore.addEventListener("click", async () => {
       if (!selected) return;
@@ -478,6 +486,8 @@
       }
       if (!typing && e.key === "/") { e.preventDefault(); el.search.focus(); el.search.select(); }
       if (e.ctrlKey && e.key === ",") { e.preventDefault(); api.window.openSettings(); }
+      const bare = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
+      if (!typing && bare && e.key === "Delete" && selected) { e.preventDefault(); deleteSelected(); }
     });
   }
 

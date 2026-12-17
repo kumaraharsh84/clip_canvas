@@ -12,6 +12,7 @@ All notable changes to ClipCanvas. The format follows
   zoomed-out canvas. Images captured earlier get theirs in the background.
 - `npm run verify:app` runs on a fresh clone, against synthetic clips.
 - An MIT license.
+- The Delete key moves the selected clip to Trash.
 
 ### Changed
 
@@ -37,6 +38,8 @@ All notable changes to ClipCanvas. The format follows
   at 30,000 clips.
 - Stored images are read without blocking the main process.
 - A copy is not read when the clipboard cannot say whether it is private.
+- Opening a search result with Enter leaves the search box, so the keys act on
+  the clip.
 - Uninstalling ClipCanvas removes its Start with Windows entry. An update
   keeps it.
 

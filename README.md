@@ -77,6 +77,7 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 | scroll / pinch | zoom toward the cursor |
 | drag | pan, with inertia |
 | click | select a clip and open its details |
+| Delete | move the selected clip to Trash |
 | double-click | fly into the box under the cursor |
 | right-click / Backspace | fly back out one level |
 | F / Home | fit everything |

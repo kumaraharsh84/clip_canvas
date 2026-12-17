@@ -527,6 +527,51 @@ app.whenReady().then(async () => {
     ok("the new clip is on today's cell", nv.found && nv.day === todayId && nv.inDay, JSON.stringify(nv));
     await run(`window.__tc.select(null)`);
 
+    // ── 3b. The Delete key, pressed as a real key ─────────────────────────
+    console.log("\n-- the Delete key --");
+    {
+      const trashed = () => !!db.getClipById(added.id).deleted_at;
+      const press = async (keyCode) => {
+        win.webContents.sendInputEvent({ type: "keyDown", keyCode });
+        win.webContents.sendInputEvent({ type: "keyUp", keyCode });
+        await new Promise((r) => setTimeout(r, 400));
+      };
+      const isOpen = () => run(`!document.getElementById("details").hidden`);
+      win.webContents.focus();
+
+      await run(REVEAL(added));
+      await run(`(() => { const t = document.getElementById("d-title"); t.focus(); t.value = "a title"; t.setSelectionRange(0, 0); })()`);
+      await press("Delete");
+      const title = await run(`document.getElementById("d-title").value`);
+      ok("while typing a title it edits the title, not the history", !trashed() && title === " title", JSON.stringify(title));
+      await run(`(() => { const t = document.getElementById("d-title"); t.value = ""; t.blur(); })()`);
+
+      await run(`getSelection().selectAllChildren(document.getElementById("d-bodywrap"))`);
+      await press("Delete");
+      ok("with the clip's text selected it moves the clip to Trash", trashed() && !(await isOpen()));
+
+      const others = db.getStorageStats().clips;
+      await press("Delete");
+      ok("with nothing selected it does nothing", db.getStorageStats().clips === others);
+
+      db.restoreClips([added.id]);
+      win.webContents.send("clip:added", { id: added.id });
+      await run(WAIT_COUNT(o.total + 1));
+      await run(`(() => {
+        const s = document.getElementById("search");
+        s.focus();
+        s.value = ${JSON.stringify(added.content)};
+        s.dispatchEvent(new Event("input"));
+      })()`);
+      await new Promise((r) => setTimeout(r, 600));
+      await press("Return");
+      await run(`window.__tc.whenIdle()`);
+      const hit = await run(`window.__tc.renderer.selectedKey`);
+      await press("Delete");
+      ok("it works on a clip opened from search with Enter", hit === "c" + added.id && trashed(), String(hit));
+      await run(`(() => { const s = document.getElementById("search"); s.value = ""; })()`);
+    }
+
     // ── 4. Search reveals a clip whose day was not loaded ─────────────────
     await run(`(async () => { window.__tc.fitAll(false); await window.__tc.whenIdle(); })()`);
     const far = db.db.prepare(
