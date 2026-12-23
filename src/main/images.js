@@ -54,6 +54,11 @@ async function writeFileAsync(storageDir, rel, bytes) {
   await fs.promises.writeFile(full, bytes);
 }
 
+/** Take back files of a capture that failed: it is tried again, with new ones. */
+async function removeFiles(storageDir, rels) {
+  for (const rel of rels) await fs.promises.rm(path.join(storageDir, rel), { force: true }).catch(() => {});
+}
+
 /**
  * Store one captured image as a clip.
  * @param {object} o
@@ -64,7 +69,8 @@ async function writeFileAsync(storageDir, rel, bytes) {
  * @param {Buffer} [o.png]       its PNG bytes, when the clipboard already had
  *                               them: saves encoding the picture again
  * @param {number} o.workspaceId
- * @returns {Promise<object>} the new clip row, added once its files are on disk
+ * @returns {Promise<object>} the new clip row, added once its files are on disk.
+ *                             If it rejects, no file is left behind.
  */
 async function storeImage({ db, storageDir, img, hash, png = null, workspaceId }) {
   const { width, height } = img.getSize();
@@ -97,20 +103,27 @@ async function storeImage({ db, storageDir, img, hash, png = null, workspaceId }
     `img-${crypto.randomUUID()}.png`,
   ].join("/");
   const bytes = png || img.toPNG();
-  await writeFileAsync(storageDir, rel, bytes);
-
-  // A thumbnail that cannot be written must not cost the capture: NULL leaves
-  // it to ThumbnailBackfill.
-  let thumbRel;
   try {
-    const thumb = thumbnailOf(img);
-    thumbRel = thumb ? thumbPathFor(rel) : "";
-    if (thumb) await writeFileAsync(storageDir, thumbRel, thumb);
-  } catch (_) {
-    thumbRel = null;
-  }
+    await writeFileAsync(storageDir, rel, bytes);
 
-  return db.addClip({ ...clip, asset_path: rel, thumbnail_path: thumbRel, file_size_bytes: bytes.length });
+    // A thumbnail that cannot be written must not cost the capture: NULL leaves
+    // it to ThumbnailBackfill -- which takes a file already there for finished,
+    // so half of one must not stay.
+    let thumbRel;
+    try {
+      const thumb = thumbnailOf(img);
+      thumbRel = thumb ? thumbPathFor(rel) : "";
+      if (thumb) await writeFileAsync(storageDir, thumbRel, thumb);
+    } catch (_) {
+      thumbRel = null;
+      await removeFiles(storageDir, [thumbPathFor(rel)]);
+    }
+
+    return db.addClip({ ...clip, asset_path: rel, thumbnail_path: thumbRel, file_size_bytes: bytes.length });
+  } catch (err) {
+    await removeFiles(storageDir, [rel, thumbPathFor(rel)]);
+    throw err;
+  }
 }
 
 /**
