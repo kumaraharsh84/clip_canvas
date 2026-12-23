@@ -4,13 +4,16 @@
 // no real clipboard:
 //
 //   - a new copy is captured once; what was on the clipboard at launch is not
-//   - an image copied again (same pixels) is not captured twice
+//   - the same text copied again is a copy; a program that closes and leaves
+//     its data behind is not
+//   - an image copied again (same pixels) is not captured twice, unless a clip
+//     was deleted in between
 //   - copies marked private by a password manager are never captured, and a
 //     clipboard that cannot be asked whether it is private is not read
 //   - nothing is read while paused, and resuming skips what was copied meanwhile
 //   - ClipCanvas's own copy-back is not captured, even with a poll racing it
 //   - polls never overlap, however slow a read is
-//   - a failed read is retried, not skipped; capture is reported broken after
+//   - a failed read or save is retried, not skipped; capture is reported broken after
 //     FAIL_ALERT failures in a row, and working again when it recovers
 //   - without the sequence number, polling by reading still captures text
 //
@@ -18,65 +21,14 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const path = require("path");
-const { ClipboardWatcher, FAIL_ALERT, osFormat } = require(path.join(__dirname, "..", "src", "main", "clipwatch.js"));
+const { ClipboardWatcher, FAIL_ALERT } = require(path.join(__dirname, "..", "src", "main", "clipwatch.js"));
+const { fakeClipboard, decodeImage } = require("./fake-clipboard");
 
 let failures = 0;
 const ok = (name, cond, detail) => {
   if (!cond) failures++;
   console.log(`${cond ? "  ok  " : " FAIL "} ${name}${detail ? "   " + detail : ""}`);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-// ── A fake of the parts of Electron's clipboard the watcher uses ────────────
-// Every read is a promise, as in Electron 44 and later. `extra` holds Windows
-// clipboard formats by their own names; the clipboard lists them the way
-// Electron does (osFormat). A picture is "PNG bytes" that decodeImage below
-// understands.
-function fakeClipboard() {
-  const cb = {
-    seq: 0, text: "", image: null, extra: {}, reads: 0,
-    locked: false,      // every call fails, as when another app holds the clipboard
-    hasFails: false,    // only has() fails
-    delay: 0,           // how long each call takes
-
-    async wait() {
-      if (this.delay) await sleep(this.delay);
-      if (this.locked) throw new Error("clipboard locked");
-    },
-    types() {
-      return [].concat(this.text ? ["text/plain"] : [], this.image ? ["image/png"] : [],
-                       Object.keys(this.extra).map(osFormat));
-    },
-    async readText() { await this.wait(); return this.text; },
-    async has(type) {
-      await this.wait();
-      if (this.hasFails) throw new Error("has() failed");
-      return this.types().includes(type);
-    },
-    async read() {
-      await this.wait();
-      this.reads++;
-      const data = { "text/plain": Buffer.from(this.text), "image/png": this.image };
-      for (const [name, bytes] of Object.entries(this.extra)) data[osFormat(name)] = bytes;
-      return [{ types: this.types(), getType: async (type) => new Blob([data[type]]) }];
-    },
-    async writeText(t) { await this.wait(); this.copyText(t); },
-
-    copyText(t, extra = {}) { this.text = t; this.image = null; this.extra = extra; this.seq++; },
-    copyImage(w, h, fill, text = "") {
-      this.image = Buffer.from(JSON.stringify({ w, h, fill }));
-      this.text = text; this.extra = {}; this.seq++;
-    },
-  };
-  return cb;
-}
-
-/** What nativeImage.createFromBuffer is to the real watcher. */
-function decodeImage(bytes) {
-  const { w, h, fill } = JSON.parse(bytes.toString());
-  const bmp = Buffer.alloc(w * h * 4, fill);
-  return { isEmpty: () => false, getSize: () => ({ width: w, height: h }), toBitmap: () => bmp };
-}
 
 /** A watcher on `cb` that has taken its first look, as start() makes it. */
 async function watcherOn(cb, opts = {}) {
@@ -84,10 +36,11 @@ async function watcherOn(cb, opts = {}) {
   const w = new ClipboardWatcher({
     clipboard: cb,
     decodeImage,
-    onText: (t) => got.text.push(t),
-    onImage: (_img, _hash, png) => { got.images++; got.png.push(png); },
+    onText: (t) => { if (got.full) throw new Error("disk full"); got.text.push(t); },
+    onImage: async (_img, _hash, png) => { if (got.full) throw new Error("disk full"); got.images++; got.png.push(png); },
     onHealth: (h) => got.health.push(h),
     sequence: "sequence" in opts ? opts.sequence : () => cb.seq,
+    owned: () => cb.owned,
   });
   if (!opts.unprimed) await w.tick();
   return { w, got };
@@ -122,6 +75,60 @@ async function quietly(fn) {
     cb.copyImage(40, 30, 9, "a caption some apps copy with the picture");
     await w.tick();
     ok("a different image is captured, and the text beside it is not", got.images === 2 && got.text.length === 1);
+  }
+
+  console.log("\n-- the same thing again --");
+  {
+    const cb = fakeClipboard();
+    const { w, got } = await watcherOn(cb);
+    cb.copyText("same");
+    await w.tick(); await w.tick();
+    cb.copyText("same");
+    await w.tick(); await w.tick();
+    ok("the same text copied twice in a row is two copies", got.text.join() === "same,same", JSON.stringify(got.text));
+
+    cb.ownerCloses();
+    await w.tick(); await w.tick();
+    ok("the program it came from closing is not a copy", got.text.length === 2, JSON.stringify(got.text));
+    cb.copyText("same");
+    await w.tick();
+    ok("copying it again after that is", got.text.length === 3);
+
+    // Command-line tools copy without a window, and are gone by the next poll.
+    cb.copyText("from a script"); cb.owned = false;
+    await w.tick();
+    cb.copyText("from a script"); cb.owned = false;
+    await w.tick();
+    ok("so is a copy from a program with no window, repeated", got.text.length === 5, JSON.stringify(got.text));
+
+    cb.copyText("around a picture");
+    await w.tick();
+    cb.copyImage(10, 10, 3);
+    await w.tick();
+    cb.copyText("around a picture");
+    await w.tick();
+    ok("and the same text on both sides of a picture", got.text.length === 7 && got.images === 1, JSON.stringify(got.text));
+
+    cb.copyImage(20, 20, 5);
+    await w.tick();
+    w.clipsDeleted();
+    await w.tick();
+    ok("deleting a picture's clip does not bring it back", got.images === 2, `${got.images} captured`);
+    cb.ownerCloses();
+    await w.tick();
+    ok("nor does the program it came from closing", got.images === 2, `${got.images} captured`);
+    cb.copyImage(20, 20, 5);
+    await w.tick();
+    ok("copying that picture again does", got.images === 3, `${got.images} captured`);
+    cb.copyImage(20, 20, 5);
+    await w.tick();
+    ok("and once more in a row is again one copy", got.images === 3, `${got.images} captured`);
+
+    await w.ownWrite(() => cb.writeText("copied back"));
+    await w.tick();
+    cb.copyText("copied back");
+    await w.tick();
+    ok("text copied back, then copied by hand, is captured once", got.text.length === 8, JSON.stringify(got.text));
   }
 
   console.log("\n-- never captured --");
@@ -216,6 +223,24 @@ async function quietly(fn) {
     ok("the copy made then is captured", got.text[got.text.length - 1] === "after recovery");
   }
   {
+    const cb = fakeClipboard();
+    const { w, got } = await watcherOn(cb);
+    got.full = true;
+    cb.copyText("copied while the disk was full");
+    await quietly(async () => { for (let i = 0; i < FAIL_ALERT + 3; i++) await w.tick(); });
+    ok("while copies cannot be saved, capture is reported broken", got.health.join() === "false", JSON.stringify(got.health));
+    got.full = false;
+    await quietly(async () => { await w.tick(); await w.tick(); });
+    ok("text that could not be saved is saved once it can be, once",
+       got.text.join() === "copied while the disk was full" && got.health.join() === "false,true", JSON.stringify(got));
+    got.full = true;
+    cb.copyImage(12, 12, 4);
+    await quietly(() => w.tick());
+    got.full = false;
+    await quietly(async () => { await w.tick(); await w.tick(); });
+    ok("and so is a picture", got.images === 1, `${got.images} captured`);
+  }
+  {
     // The very first look fails: what was there at launch must still not be captured.
     const cb = fakeClipboard();
     cb.copyText("there at launch, behind a locked clipboard");
@@ -263,6 +288,9 @@ async function quietly(fn) {
     cb.copyText("polled");
     await w.tick(); await w.tick();
     ok("text is still captured, once", got.text.length === 1 && got.text[0] === "polled", JSON.stringify(got.text));
+    w.clipsDeleted();
+    await w.tick(); await w.tick();
+    ok("and does not come back when its clip is deleted", got.text.length === 1, JSON.stringify(got.text));
   }
 
   console.log(failures ? `\n${failures} FAILURE(S)\n` : "\nALL CHECKS PASSED\n");

@@ -21,6 +21,7 @@
  * @param {function} host.workspaceId      () => id of the active workspace
  * @param {function} host.setWorkspace     (id) => void
  * @param {function} host.copyBack         (id) => put that clip on the clipboard
+ * @param {function} host.clipsDeleted     () => void, after clips were moved to Trash
  * @param {function} host.settingsState    () => everything the Settings window shows
  * @param {function} host.setHotkey        (accelerator) => { ok, hotkey?, error?, warning?, state }
  * @param {function} host.resetHotkey      () => { ok, hotkey, state }
@@ -56,7 +57,11 @@ function ipcHandlers(host) {
     // clips
     "clips:search": (opts) => db.searchClips(scoped(opts)),
     "clips:update": ({ id, patch }) => db.updateClip(id, patch),
-    "clips:delete": (ids) => db.deleteClips(list(ids)),
+    "clips:delete": (ids) => {
+      const result = db.deleteClips(list(ids));
+      host.clipsDeleted();
+      return result;
+    },
     "clips:restore": (ids) => db.restoreClips(list(ids)),
     "clips:copyBack": async (id) => { await host.copyBack(id); return { ok: true, id }; },
     "clips:trashSummary": (opts) => db.getTrashSummary(scoped(opts)),

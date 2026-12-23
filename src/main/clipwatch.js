@@ -35,10 +35,22 @@
 // Windows clipboard formats, not MIME types; Electron shows such a format as
 //   electron application/osclipboard;format="<name>"
 //
-// WHEN READING FAILS
-// A failed poll is retried on the next one (the sequence number is recorded
-// only after a successful read, so a clipboard another app had locked for a
-// moment is not skipped). Failures are logged once, then every LOG_EVERY;
+// THE SAME THING AGAIN
+// The sequence number moves when the same text is copied again, and that is a
+// copy like any other: onText gets it, and the database decides what a repeat
+// means. But it also moves when a program that had copied something closes: it
+// writes its data out once more so that it outlives the program (Office does).
+// That is told apart by the clipboard's owner, a window of the program that
+// copied: after a copy it is there, after such a goodbye it is gone. Pasting
+// does not move the number. The same picture twice in a row is one copy, since
+// screenshot tools write it more than once -- unless a clip was deleted in
+// between (clipsDeleted), or copying it again would seem to do nothing.
+//
+// WHEN READING OR SAVING FAILS
+// A failed poll is retried on the next one: the sequence number and the content
+// are remembered only once the copy has been read AND onText or onImage has
+// saved it, so neither a clipboard another app had locked for a moment nor a
+// disk that was full loses it. Failures are logged once, then every LOG_EVERY;
 // after FAIL_ALERT in a row the watcher reports itself unhealthy (onHealth),
 // and main.js shows it in the tray and the window, and again on recovery.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -58,19 +70,30 @@ function osFormat(name) {
   return `electron application/osclipboard;format="${name}"`;
 }
 
-/** GetClipboardSequenceNumber, or null where it cannot be had. */
-function loadSequenceNumber() {
+/** A function of user32.dll that takes nothing, or null where it cannot be had. */
+function loadUser32(signature, otherwise) {
   if (process.platform !== "win32") return null;
   try {
-    const koffi = require("koffi");
-    const user32 = koffi.load("user32.dll");
-    const fn = user32.func("uint32 __stdcall GetClipboardSequenceNumber()");
+    const fn = require("koffi").load("user32.dll").func(signature);
     fn();
     return fn;
   } catch (err) {
-    log.warn("clipboard sequence number unavailable, polling instead:", err.message);
+    log.warn(otherwise, err.message);
     return null;
   }
+}
+
+/** GetClipboardSequenceNumber, or null where it cannot be had. */
+function loadSequenceNumber() {
+  return loadUser32("uint32 __stdcall GetClipboardSequenceNumber()",
+    "clipboard sequence number unavailable, polling instead:");
+}
+
+/** () => whether a window owns the clipboard, or null where it cannot be asked. */
+function loadOwned() {
+  const owner = loadUser32("intptr_t __stdcall GetClipboardOwner()",
+    "clipboard owner unavailable, a program closing may count as a copy:");
+  return owner && (() => !!owner());
 }
 
 /**
@@ -128,13 +151,17 @@ class ClipboardWatcher {
    * @param {function} o.decodeImage  (pngBuffer) => nativeImage -- Electron's
    *                                  nativeImage.createFromBuffer, passed in so
    *                                  this file needs no Electron of its own
-   * @param {function} o.onText       (text) => void
-   * @param {function} o.onImage      (nativeImage, hash, pngBuffer) => void
+   * @param {function} o.onText       (text) => save it; if it throws or rejects
+   *                                  the same copy is offered again
+   * @param {function} o.onImage      (nativeImage, hash, pngBuffer) => save it, likewise
    * @param {function} [o.onHealth]   (ok) => void -- false after FAIL_ALERT failed
    *                                  polls in a row, true once polling recovers
    * @param {number}   [o.intervalMs]
+   * @param {function} [o.sequence]   () => the clipboard's change counter, or null
+   * @param {function} [o.owned]      () => whether a window owns the clipboard, or null
    */
-  constructor({ clipboard, decodeImage, onText, onImage, onHealth = null, intervalMs = 700, sequence = loadSequenceNumber() }) {
+  constructor({ clipboard, decodeImage, onText, onImage, onHealth = null, intervalMs = 700,
+                sequence = loadSequenceNumber(), owned = loadOwned() }) {
     assertAsyncClipboard(clipboard);
     this.cb = clipboard;
     this.decodeImage = decodeImage;
@@ -144,7 +171,10 @@ class ClipboardWatcher {
     this.failures = 0;
     this.intervalMs = intervalMs;
     this.seq = sequence;
+    this.owned = owned || (() => true);
     this.lastSeq = null;
+    this.lastOwned = false;  // whether a window owned the clipboard then
+    this.deleted = false;    // a clip was deleted since the last capture
     this.lastText = null;
     this.lastImageHash = null;
     this.lastImageCheck = 0;
@@ -192,6 +222,9 @@ class ClipboardWatcher {
     });
   }
 
+  /** A clip was deleted: the picture last captured, copied again, is a new copy. */
+  clipsDeleted() { this.deleted = true; }
+
   /** Run `fn` after everything queued before it, whether or not that failed. */
   serial(fn) {
     const run = this.chain.then(fn);
@@ -202,6 +235,7 @@ class ClipboardWatcher {
   /** Note the clipboard as it is now, without capturing it. */
   async prime() {
     const s = this.seq ? this.seq() : null;
+    const owned = this.owned();
     const seen = await this.look();
     if (!seen.private) { // never hold a secret, not even to compare
       this.lastText = (await this.cb.readText()) || null;
@@ -209,6 +243,7 @@ class ClipboardWatcher {
       this.lastImageHash = image ? imageHash(image.img) : null;
     }
     if (s !== null) this.lastSeq = s;
+    this.lastOwned = owned;
     this.primed = true;
   }
 
@@ -244,9 +279,15 @@ class ClipboardWatcher {
       imageDue = now - this.lastImageCheck >= IMAGE_FALLBACK_MS;
       if (imageDue) this.lastImageCheck = now;
     }
-    await this.read(imageDue);
+    const owned = this.owned();
+    // With a sequence number a poll gets here only when something was written:
+    // a copy, or the goodbye of a program that has closed. Without one, the
+    // clipboard is read every time, and the same content means no change.
+    const copied = !!this.seq && !(this.lastOwned && !owned);
+    await this.read(imageDue, copied);
     // Only after a successful read: if it threw, the next poll tries again.
     if (s !== null) this.lastSeq = s;
+    this.lastOwned = owned;
   }
 
   /** What is on the clipboard: whether it is private, and its image if any. */
@@ -275,7 +316,8 @@ class ClipboardWatcher {
     return { img, png: seen.type === "image/png" ? bytes : null };
   }
 
-  async read(imageDue) {
+  /** @param {boolean} copied  the same content as last time is a copy of it, too */
+  async read(imageDue, copied) {
     const seen = await this.look();
     if (seen.private) return;
 
@@ -286,21 +328,27 @@ class ClipboardWatcher {
       const image = await this.imageOf(seen);
       if (image) {
         const hash = imageHash(image.img);
-        if (hash !== this.lastImageHash) {
-          this.lastImageHash = hash;
-          this.lastText = (await this.cb.readText()) || this.lastText;
+        if (hash !== this.lastImageHash || (copied && this.deleted)) {
+          const beside = await this.cb.readText();
           await this.onImage(image.img, hash, image.png);
+          this.captured(beside || null, hash);
         }
         return;
       }
     }
 
     const text = await this.cb.readText();
-    if (text && text !== this.lastText) {
-      this.lastText = text;
-      this.lastImageHash = null;
+    if (text && (copied || text !== this.lastText)) {
       await this.onText(text);
+      this.captured(text, null);
     }
+  }
+
+  /** Remember what was just saved. Never before: a save that failed is retried. */
+  captured(text, imageHash) {
+    this.lastText = text;
+    this.lastImageHash = imageHash;
+    this.deleted = false;
   }
 
   failed(err) {
@@ -320,6 +368,6 @@ class ClipboardWatcher {
 }
 
 module.exports = {
-  ClipboardWatcher, isPrivate, imageHash, loadSequenceNumber, assertAsyncClipboard, osFormat,
+  ClipboardWatcher, isPrivate, imageHash, loadSequenceNumber, loadOwned, assertAsyncClipboard, osFormat,
   IGNORE_FORMATS, HISTORY_FORMAT, FAIL_ALERT,
 };

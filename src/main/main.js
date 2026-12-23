@@ -447,12 +447,17 @@ async function captureImage(img, hash, png) {
 }
 
 /**
- * Tell the windows a clip was added, or copied again. Only its id: the canvas reloads the day
- * it lands in, so the text itself -- possibly megabytes -- need not be copied
- * to every window on every copy.
+ * Tell the windows a clip was added, or copied again. Only its id: the canvas
+ * reloads the day it lands in, so the text itself -- possibly megabytes -- need
+ * not be copied to every window on every copy. Never throws: the clip is saved
+ * by now, and the watcher would take an error for a failed save and repeat it.
  */
 function announceClip(clip) {
-  broadcast("clip:added", { id: clip.id });
+  try {
+    broadcast("clip:added", { id: clip.id });
+  } catch (err) {
+    log.error("could not tell the windows about a new clip:", err);
+  }
 }
 
 /** Send an event to every open window. */
@@ -471,6 +476,7 @@ function registerIpc() {
     workspaceId: () => activeWorkspaceId,
     setWorkspace: (id) => { activeWorkspaceId = id; },
     copyBack,
+    clipsDeleted: () => { if (watcher) watcher.clipsDeleted(); },
     settingsState,
     setHotkey: (acc) => {
       const r = applyHotkey(acc);

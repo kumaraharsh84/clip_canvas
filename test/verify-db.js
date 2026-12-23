@@ -1,8 +1,9 @@
 // ─── test/verify-db.js ────────────────────────────────────────────────────
 // Checks for src/main/db.js: the migrations since v5, the queries the Time
 // Canvas loads through, that the ones which run on every copy are answered
-// from an index rather than by reading every clip, and the bookkeeping for
-// stored images (one file for identical pictures, thumbnails still to make).
+// from an index rather than by reading every clip, the bookkeeping for stored
+// images (one file for identical pictures, thumbnails still to make), and the
+// clipboard watcher saving into it: what was copied against what is kept.
 //
 // better-sqlite3 is built for Electron's Node, so this runs under Electron:
 //   npm run test:db                         (electron test/verify-db.js)
@@ -20,6 +21,9 @@ const os = require("os");
 const { ClipDatabase, SEARCH_RECENT_MATCHES } = require("../src/main/db");
 const { categorize, CLASSIFIER_VERSION } = require("../src/main/classifyText");
 const { categoryOf } = require("../src/renderer/canvas/classify");
+const { ClipboardWatcher } = require("../src/main/clipwatch");
+const { storeImage } = require("../src/main/images");
+const { fakeClipboard, decodeImage } = require("./fake-clipboard");
 
 let failures = 0;
 const ok = (name, cond, detail) => {
@@ -56,7 +60,7 @@ function plansOf(db, fn) {
   });
 }
 
-function run() {
+async function run() {
   // ── 1. Exactly one default workspace ─────────────────────────────────────
   console.log("\n-- default workspace --");
   {
@@ -366,7 +370,73 @@ function run() {
     db.close();
   }
 
-  // ── 8. Optional: a copy of the real database ──────────────────────────────
+  // ── 8. From the clipboard to the database ─────────────────────────────────
+  // The watcher and the database each have a say in what a repeated copy is.
+  // This runs them together, wired as main.js wires them.
+  console.log("\n-- from the clipboard to the database --");
+  {
+    const db = fresh("capture");
+    const store = path.join(TMP, "capture-storage");
+    const ws = db.listWorkspaces()[0].id;
+    const cb = fakeClipboard();
+    const w = new ClipboardWatcher({
+      clipboard: cb, decodeImage, sequence: () => cb.seq, owned: () => cb.owned,
+      onText: (text) => { db.addTextCopy({ type: "text", content: text, workspace_id: ws }); },
+      onImage: async (img, hash, png) => { await storeImage({ db, storageDir: store, img, hash, png, workspaceId: ws }); },
+    });
+    await w.tick();
+    const copy = async (what) => { if (typeof what === "string") cb.copyText(what); else cb.copyImage(...what); await w.tick(); };
+    // Moves every copy so far back, but never into yesterday.
+    const later = () => {
+      const now = new Date();
+      const today = Math.floor((now - new Date(now.getFullYear(), now.getMonth(), now.getDate())) / 1000);
+      db.db.prepare("UPDATE clips SET created_at = created_at - ?").run(Math.min(10, today));
+    };
+    const rows = (where, ...args) => db.db.prepare("SELECT * FROM clips WHERE " + where).all(...args);
+    const kept = (text) => rows("content = ? AND deleted_at IS NULL", text);
+    const times = (row) => (row.copy_times ? JSON.parse(row.copy_times).length : 1);
+    const remove = (row) => { db.deleteClips([row.id]); w.clipsDeleted(); };
+
+    await copy("twice in a row"); later(); await copy("twice in a row");
+    ok("the same text copied twice in a row is one card, copied twice",
+       kept("twice in a row").length === 1 && times(kept("twice in a row")[0]) === 2);
+    later(); cb.ownerCloses(); await w.tick();
+    ok("closing the program it came from does not count as a third", times(kept("twice in a row")[0]) === 2);
+
+    await copy("written twice"); await copy("written twice");
+    ok("a program that writes one copy to the clipboard twice counts once", times(kept("written twice")[0]) === 1);
+
+    await copy("deleted by mistake");
+    remove(kept("deleted by mistake")[0]);
+    await w.tick();
+    ok("a deleted card stays deleted", kept("deleted by mistake").length === 0);
+    await copy("deleted by mistake");
+    ok("copying its text again makes a new card", kept("deleted by mistake").length === 1);
+
+    await copy([30, 20, 6]);
+    const pictures = () => rows("type = 'image' AND deleted_at IS NULL");
+    remove(pictures()[0]);
+    await copy([30, 20, 6]);
+    ok("so does copying a deleted picture again", pictures().length === 1);
+
+    // Saving fails for a while: another program holds the database, say.
+    const quiet = [console.error, console.log];
+    const files = () => fs.readdirSync(store, { recursive: true }).filter((f) => String(f).endsWith(".png")).length;
+    const before = files();
+    db.addClip = () => { throw new Error("database is locked"); };
+    console.error = console.log = () => {};
+    try {
+      await copy([31, 21, 8]); await w.tick(); await w.tick();
+    } finally { [console.error, console.log] = quiet; }
+    ok("a picture that cannot be recorded leaves no files behind", files() === before, `${before} files, then ${files()}`);
+    delete db.addClip;
+    console.log = () => {};
+    try { await w.tick(); await w.tick(); } finally { console.log = quiet[1]; }
+    ok("and is saved, once, when it can be", pictures().length === 2 && files() === before + 1);
+    db.close();
+  }
+
+  // ── 9. Optional: a copy of the real database ──────────────────────────────
   if (process.argv.includes("--live")) {
     console.log("\n-- a copy of your database --");
     const appData = process.env.APPDATA || path.join(os.homedir(), ".config");
@@ -404,13 +474,17 @@ function finish() {
 // Runs as an Electron app (npm run test:db) or under ELECTRON_RUN_AS_NODE.
 const electron = require("electron");
 if (electron && electron.app) {
-  electron.app.whenReady().then(() => {
-    let code = 1;
-    try { run(); code = finish(); } catch (err) { console.error(err); }
-    electron.app.exit(code);
-  });
+  electron.app.whenReady().then(check).then((code) => electron.app.exit(code));
 } else {
-  let code = 1;
-  try { run(); code = finish(); } catch (err) { console.error(err); }
-  process.exit(code);
+  check().then((code) => process.exit(code));
+}
+
+async function check() {
+  try {
+    await run();
+    return finish();
+  } catch (err) {
+    console.error(err);
+    return 1;
+  }
 }

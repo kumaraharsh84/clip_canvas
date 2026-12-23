@@ -41,6 +41,10 @@ All notable changes to ClipCanvas. The format follows
   at 30,000 clips.
 - Stored images are read without blocking the main process.
 - A copy is not read when the clipboard cannot say whether it is private.
+- The same text copied twice in a row counts as a copy again. So does anything
+  copied again after its clip was deleted.
+- A copy that could not be saved is tried again, not lost, and *Capture error*
+  shows while copies cannot be saved.
 - Opening a search result with Enter leaves the search box, so the keys act on
   the clip.
 - Uninstalling ClipCanvas removes its Start with Windows entry. An update

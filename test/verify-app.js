@@ -116,6 +116,7 @@ function registerIpc(db, workspaceId, storageDir) {
     workspaceId: () => workspaceId,
     setWorkspace() {},
     copyBack() {},
+    clipsDeleted() {},
     settingsState,
     setHotkey: (acc) => {
       settingsCalls.push(acc);
