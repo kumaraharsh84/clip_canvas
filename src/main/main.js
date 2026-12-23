@@ -47,7 +47,7 @@ let storageDir = null;
 let watcher = null;
 let thumbs = null;          // makes thumbnails for images stored before there were any
 let settings = null;
-let captureError = false; // the watcher cannot read the clipboard (see log.js)
+let captureError = false; // copies cannot be read or saved right now (see log.js)
 let settingsWin = null;
 let hotkeyActive = null;     // the registered global shortcut, canonical form
 let hotkeyNote = null;       // why the active shortcut is not the expected one
@@ -226,7 +226,7 @@ function createTray() {
 function updateTray() {
   if (!tray) return;
   const paused = !!settings.get("capturePaused");
-  tray.setToolTip(captureError ? "ClipCanvas — cannot read the clipboard (see the log)"
+  tray.setToolTip(captureError ? "ClipCanvas — cannot save what you copy (see the log)"
     : paused ? "ClipCanvas — capture paused" : "ClipCanvas");
   tray.setContextMenu(Menu.buildFromTemplate([
     ...(captureError
@@ -421,7 +421,7 @@ function createWatcher() {
     onHealth: (ok) => {
       captureError = !ok;
       if (ok) log.info("capture is working again");
-      else log.error("capture is failing: the clipboard cannot be read");
+      else log.error("capture is failing: copies cannot be read or saved");
       updateTray();
       broadcast("capture:changed", captureState());
     },

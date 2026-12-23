@@ -304,9 +304,11 @@ normal download path works.
 ### Nothing new is being captured
 
 Check the pill in the top bar. *Capture paused*: click it to resume. *Capture
-error*: the clipboard cannot be read — tray menu → *Open log file* says why. If ClipCanvas was not running at all, it may not be
-registered to start with Windows: open it once with `npm start` and make sure
-*Start with Windows* is ticked in the tray menu.
+error*: the clipboard cannot be read, or copies cannot be saved (a full disk,
+for example) — tray menu → *Open log file* says why. If ClipCanvas was not
+running at all, it may not be registered to start with Windows: open it once
+with `npm start` and make sure *Start with Windows* is ticked in the tray
+menu.
 
 ### The window does not appear
 

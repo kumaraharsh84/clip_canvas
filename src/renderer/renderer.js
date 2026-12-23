@@ -177,7 +177,7 @@
     }
   }
 
-  /** { paused, error } from main: error means the clipboard cannot be read. */
+  /** { paused, error } from main: error means copies cannot be read or saved. */
   function setCaptureUi(s) {
     paused = !!(s && s.paused);
     const error = !paused && !!(s && s.error);
@@ -185,7 +185,7 @@
     el.capture.classList.toggle("paused", paused);
     el.capture.classList.toggle("error", error);
     el.capture.title = error
-      ? "ClipCanvas cannot read the clipboard right now. Tray menu → Open log file shows why."
+      ? "ClipCanvas cannot save what you copy right now. Tray menu → Open log file shows why."
       : paused
         ? "Nothing you copy is being saved. Click to resume."
         : "Everything you copy is saved. Click to pause.";
