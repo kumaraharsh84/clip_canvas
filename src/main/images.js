@@ -194,4 +194,4 @@ class ThumbnailBackfill {
   }
 }
 
-module.exports = { THUMB_WIDTH, thumbPathFor, thumbnailOf, storeImage, ThumbnailBackfill };
+module.exports = { THUMB_WIDTH, thumbPathFor, storeImage, ThumbnailBackfill };

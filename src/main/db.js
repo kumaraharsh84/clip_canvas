@@ -281,16 +281,13 @@ class ClipDatabase {
       "SELECT id, type, content FROM clips WHERE category_v IS NOT ? ORDER BY id LIMIT 500"
     );
     const put = this.db.prepare("UPDATE clips SET category = ?, category_v = ? WHERE id = ?");
-    let updated = 0;
     for (;;) {
       const rows = pick.all(CLASSIFIER_VERSION);
       if (!rows.length) break;
       this.db.transaction(() => {
         for (const r of rows) put.run(categorize(r), CLASSIFIER_VERSION, r.id);
       })();
-      updated += rows.length;
     }
-    return { updated };
   }
 
   /**
@@ -349,7 +346,6 @@ class ClipDatabase {
 
     if (opts.workspaceId) { where.push("c.workspace_id = ?"); params.push(opts.workspaceId); }
     if (opts.boardId) { where.push("c.board_id = ?"); params.push(opts.boardId); }
-    if (opts.type) { where.push("c.type = ?"); params.push(opts.type); }
 
     switch (opts.filter || "active") {
       case "trash": where.push("c.deleted_at IS NOT NULL"); break;
@@ -417,7 +413,7 @@ class ClipDatabase {
       // so it can never be skipped forever.
       if (n > budget && out.length) continue;
       const clips = rows.all(...params, y, m, dd, DAY_REQUEST_MAX_CLIPS).map(hydrate);
-      out.push({ year: y, month: m, day: dd, clips, truncated: clips.length < n });
+      out.push({ year: y, month: m, day: dd, clips });
       budget -= clips.length;
     }
     return out;
@@ -439,15 +435,13 @@ class ClipDatabase {
    * full. Either way the cost does not grow with the history.
    */
   searchClips(opts = {}) {
-    const raw = String(opts.query || opts.q || "").trim();
+    const raw = String(opts.query || "").trim();
     if (!raw) return [];
-    const limit = Math.min(Number(opts.limit) || SEARCH_LIMIT_MAX, SEARCH_LIMIT_MAX);
 
     const where = ["c.deleted_at IS NULL"];
     const params = [];
     if (opts.workspaceId) { where.push("c.workspace_id = ?"); params.push(opts.workspaceId); }
     if (opts.boardId) { where.push("c.board_id = ?"); params.push(opts.boardId); }
-    if (!opts.includeArchived) where.push("c.is_archived = 0");
 
     try {
       const match = ftsQuery(raw);
@@ -468,10 +462,11 @@ class ClipDatabase {
          LIMIT ?
       `);
       const from = oldest ? oldest.rowid : 0;
-      const rows = ranked.all(match, from, ...params, limit);
+      const rows = ranked.all(match, from, ...params, SEARCH_LIMIT_MAX);
       // The newest matches may mostly be in Trash or another workspace. If
       // the filters left too few, rank everything after all.
-      const all = from > 0 && rows.length < limit ? ranked.all(match, 0, ...params, limit) : rows;
+      const all = from > 0 && rows.length < SEARCH_LIMIT_MAX
+        ? ranked.all(match, 0, ...params, SEARCH_LIMIT_MAX) : rows;
       return all.map(hydrate);
     } catch (err) {
       // A bare LIKE fallback, because fts5 MATCH throws on malformed queries
@@ -484,7 +479,7 @@ class ClipDatabase {
            AND (c.content LIKE ? OR c.title LIKE ? OR c.tags LIKE ?)
          ORDER BY c.created_at DESC
          LIMIT ?
-      `).all(...params, like, like, like, limit).map(hydrate);
+      `).all(...params, like, like, like, SEARCH_LIMIT_MAX).map(hydrate);
     }
   }
 
@@ -495,7 +490,7 @@ class ClipDatabase {
    * statement; '%s' values are seconds, hence the 'unixepoch' modifier.
    */
   backfillTimeColumns() {
-    const info = this.db.prepare(`
+    this.db.prepare(`
       UPDATE clips SET
         year    = CAST(strftime('%Y', created_at, 'unixepoch', 'localtime') AS INTEGER),
         month   = CAST(strftime('%m', created_at, 'unixepoch', 'localtime') AS INTEGER),
@@ -504,7 +499,6 @@ class ClipDatabase {
         hour    = CAST(strftime('%H', created_at, 'unixepoch', 'localtime') AS INTEGER)
       WHERE year IS NULL OR month IS NULL OR day IS NULL OR hour IS NULL
     `).run();
-    return { updated: info.changes };
   }
 
   // ── Writing clips ──────────────────────────────────────────────────────────
@@ -516,13 +510,13 @@ class ClipDatabase {
       INSERT INTO clips (
         type, content, title, file_size_bytes, source, tags,
         workspace_id, board_id, storage_mode, asset_path, asset_hash,
-        thumbnail_path, original_path, mime_type,
+        thumbnail_path, mime_type,
         created_at, updated_at, year, month, day, weekday, hour,
         category, category_v
       ) VALUES (
         @type, @content, @title, @file_size_bytes, @source, @tags,
         @workspace_id, @board_id, @storage_mode, @asset_path, @asset_hash,
-        @thumbnail_path, @original_path, @mime_type,
+        @thumbnail_path, @mime_type,
         @created_at, @updated_at, @year, @month, @day, @weekday, @hour,
         @category, @category_v
       )
@@ -539,7 +533,6 @@ class ClipDatabase {
       asset_path: clip.asset_path ?? null,
       asset_hash: clip.asset_hash ?? null,
       thumbnail_path: clip.thumbnail_path ?? null,
-      original_path: clip.original_path ?? null,
       mime_type: clip.mime_type ?? null,
       created_at: now,
       updated_at: now,
@@ -592,16 +585,13 @@ class ClipDatabase {
   }
 
   updateClip(id, patch = {}) {
-    const allowed = ["title", "tags", "workspace_id", "board_id",
-                     "is_starred", "is_archived", "is_pinned",
-                     "canvas_x", "canvas_y", "pos_x", "pos_y", "is_free_position"];
+    const allowed = ["title", "is_starred", "is_archived", "is_pinned"];
     const sets = [];
     const params = [];
     for (const key of allowed) {
       if (patch[key] === undefined) continue;
       sets.push(`${key} = ?`);
-      params.push(key === "tags" && typeof patch[key] !== "string"
-        ? JSON.stringify(patch[key]) : patch[key]);
+      params.push(patch[key]);
     }
     if (!sets.length) return this.getClipById(id);
     sets.push("updated_at = strftime('%s','now')");
@@ -767,4 +757,4 @@ function safeSize(p) {
   try { return fs.statSync(p).size; } catch (_) { return 0; }
 }
 
-module.exports = { ClipDatabase, SCHEMA_VERSION, SEARCH_RECENT_MATCHES, ftsQuery };
+module.exports = { ClipDatabase, SEARCH_RECENT_MATCHES };

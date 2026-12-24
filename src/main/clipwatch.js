@@ -367,7 +367,4 @@ class ClipboardWatcher {
   }
 }
 
-module.exports = {
-  ClipboardWatcher, isPrivate, imageHash, loadSequenceNumber, loadOwned, assertAsyncClipboard, osFormat,
-  IGNORE_FORMATS, HISTORY_FORMAT, FAIL_ALERT,
-};
+module.exports = { ClipboardWatcher, imageHash, osFormat, FAIL_ALERT };

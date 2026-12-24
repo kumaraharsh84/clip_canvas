@@ -72,4 +72,4 @@ function mimeFor(file) {
   }
 }
 
-module.exports = { ASSET_SCHEME, registerAssetScheme, handleAssetProtocol, mimeFor };
+module.exports = { registerAssetScheme, handleAssetProtocol };

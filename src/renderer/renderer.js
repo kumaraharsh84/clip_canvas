@@ -344,7 +344,6 @@
         query: q,
         workspaceId: Number(el.workspace.value) || undefined,
         boardId: Number(el.board.value) || undefined,
-        includeArchived: true,
       });
     } catch (err) {
       found = [];

@@ -144,4 +144,4 @@ function display(hotkey) {
   return String(hotkey).split("+").map((p) => (p === "Super" ? "Win" : p)).join(" + ");
 }
 
-module.exports = { DEFAULT_HOTKEY, DEFAULT_HOTKEYS, normalize, check, choose, display, RESERVED };
+module.exports = { DEFAULT_HOTKEY, DEFAULT_HOTKEYS, normalize, check, choose, display };
