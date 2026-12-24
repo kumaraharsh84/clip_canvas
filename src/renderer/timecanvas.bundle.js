@@ -29,17 +29,14 @@
         this.onEvict = onEvict;
         this.map = new Map(); // Map preserves insertion order = recency order here
         this.cost = 0;
-        this.hits = 0;
-        this.misses = 0;
       }
 
       get(key) {
         const e = this.map.get(key);
-        if (e === undefined) { this.misses++; return undefined; }
+        if (e === undefined) return undefined;
         // Re-insert to move to the most-recent end.
         this.map.delete(key);
         this.map.set(key, e);
-        this.hits++;
         return e.value;
       }
 
@@ -70,13 +67,7 @@
       }
 
       stats() {
-        const total = this.hits + this.misses;
-        return {
-          entries: this.map.size,
-          cost: this.cost,
-          maxCost: this.maxCost,
-          hitRate: total ? +(this.hits / total).toFixed(3) : 0,
-        };
+        return { entries: this.map.size, cost: this.cost, maxCost: this.maxCost };
       }
     }
 
@@ -116,26 +107,6 @@
     // ─────────────────────────────────────────────────────────────────────────────
 
     const { LRU } = require("./lru");
-
-    // Cache of char advance width per font string. One measureText per font, ever.
-    const charWidthCache = new Map();
-
-    function charWidth(ctx, font) {
-      let w = charWidthCache.get(font);
-      if (w === undefined) {
-        const prev = ctx.font;
-        ctx.font = font;
-        // "0" is a reliable advance sample; in a true monospace every glyph matches.
-        w = ctx.measureText("0").width;
-        ctx.font = prev;
-        charWidthCache.set(font, w);
-      }
-      return w;
-    }
-
-    function charsPerLine(ctx, font, innerWidth) {
-      return Math.max(1, Math.floor(innerWidth / charWidth(ctx, font)));
-    }
 
     const isSpace = (code) => code === 32 || code === 9;
 
@@ -392,9 +363,8 @@
     }
 
     module.exports = {
-      charWidth, charsPerLine,
       countLines, wrapLines, cardFlow, fitCard,
-      TARGET_COL_CHARS, MIN_COL_CHARS, MIN_LINES_PER_COL, MAX_COL_CHARS,
+      MIN_LINES_PER_COL, MAX_COL_CHARS,
     };
 
   });
@@ -454,7 +424,6 @@
     ];
 
     const CATEGORIES = {};
-    const CATEGORY_LIST = [];
 
     for (const [id, label, ink, lang] of DEFS) {
       const rgb = hexToRgb(ink);
@@ -490,7 +459,6 @@
       if (lang === "url") cat.single = TOKEN.LINK;
 
       CATEGORIES[id] = cat;
-      CATEGORY_LIST.push(cat);
     }
 
     // ── Classification ───────────────────────────────────────────────────────────
@@ -834,10 +802,10 @@
     }
 
     module.exports = {
-      CATEGORIES, CATEGORY_LIST, TOKEN, BG, CLASSIFIER_VERSION,
+      CATEGORIES, TOKEN, BG, CLASSIFIER_VERSION,
       categoryOf, detect, blockOf, scoreLanguage,
-      looksLikeTerminal, looksLikeProse, startsLikeSource, looksLikeSql, proseStats,
-      mix, rgbCss, hexToRgb,
+      looksLikeTerminal, looksLikeProse, startsLikeSource, looksLikeSql,
+      mix, rgbCss,
     };
 
   });
@@ -1044,7 +1012,7 @@
       return r;
     }
 
-    module.exports = { tokenizeLine, tokenRecord, runsAt, KEYWORDS };
+    module.exports = { tokenRecord, runsAt };
 
   });
 
@@ -1061,11 +1029,11 @@
     // ─────────────────────────────────────────────────────────────────────────────
 
     const LEVEL = {
-      YEARS:  { id: "years",  label: "500%", rank: 4 },
-      MONTHS: { id: "months", label: "400%", rank: 3 },
-      DAYS:   { id: "days",   label: "300%", rank: 2 },
-      HOURS:  { id: "hours",  label: "200%", rank: 1 },
-      CLIPS:  { id: "clips",  label: "100%", rank: 0 },
+      YEARS:  { id: "years",  label: "500%" },
+      MONTHS: { id: "months", label: "400%" },
+      DAYS:   { id: "days",   label: "300%" },
+      HOURS:  { id: "hours",  label: "200%" },
+      CLIPS:  { id: "clips",  label: "100%" },
     };
 
     const BY_DEPTH = [LEVEL.YEARS, LEVEL.MONTHS, LEVEL.DAYS, LEVEL.HOURS, LEVEL.CLIPS];
@@ -1086,7 +1054,7 @@
       return Math.min(1024, p2);
     }
 
-    module.exports = { LEVEL, levelForDepth, thumbBudget };
+    module.exports = { levelForDepth, thumbBudget };
 
   });
 
@@ -1198,7 +1166,7 @@
 
     function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-    module.exports = { Viewport, MIN_SCALE, MAX_SCALE, clamp };
+    module.exports = { Viewport, clamp };
 
   });
 
@@ -1727,11 +1695,11 @@
     }
 
     module.exports = {
-      fillDay, emptyDay, stripLayout, clipWeight, node, timeParts,
+      fillDay, emptyDay, node, timeParts,
       DEPTH, CARD_FONT_PX, CARD_LINE_H, CARD_CHAR_W, COL_GAP,
-      BASE_AREA, MIN_FACTOR, MAX_FACTOR, FONT_SCALE_FLOOR, READABLE_PX, MAX_ZOOM,
-      MONTH_SHORT, MONTH_LONG, WEEKDAY_SHORT, WEEKDAY_LONG,
-      toDate, clockLabel, hourLabel, dayLabel, longLabel, hourKey,
+      BASE_AREA, MIN_FACTOR, MAX_FACTOR, FONT_SCALE_FLOOR, READABLE_PX,
+      MONTH_SHORT, MONTH_LONG, WEEKDAY_SHORT,
+      toDate, clockLabel, dayLabel, longLabel, hourKey,
     };
 
   });
@@ -1798,9 +1766,9 @@
      * Calendar for `years` (ascending, contiguous or not). Every day node gets
      * its permanent rect; `root.dayIndex` maps "y-m-d" to it.
      * @param {number[]} years
-     * @param {{weekStart?: number, today?: Date}} [opts]
+     * @param {{today?: Date}} [opts]
      */
-    function buildCalendar(years, { weekStart = 0, today = new Date() } = {}) {
+    function buildCalendar(years, { today = new Date() } = {}) {
       const root = L.node("root", "All clips", -1, null, 0, null);
       root.labelLong = "All clips";
       root.fixed = true;
@@ -1827,10 +1795,9 @@
             MONTH_W, MONTH_H, MONTH_HDR, MONTH_PAD, DAY_GAP);
           mo.weekHdr = WEEK_HDR;
           mo.cellW = DAY_W;
-          mo.weekStart = weekStart;
           yr.children.push(mo);
 
-          const lead = (new Date(year, m - 1, 1).getDay() - weekStart + 7) % 7;
+          const lead = new Date(year, m - 1, 1).getDay();
           const days = new Date(year, m, 0).getDate();
           for (let d = 1; d <= days; d++) {
             const i = lead + d - 1;
@@ -1949,7 +1916,6 @@
         const k = 0.22 + 0.5 * Math.sqrt(day.count / maxDay);
         day.heat = rgbCss(mix(BG, day.avgRgb, k));
       }
-      root.maxDayCount = maxDay;
       rollUpCounts(root);
     }
 
@@ -2011,12 +1977,8 @@
     }
 
     module.exports = {
-      buildCalendar, yearsFor, applyCounts, resetCounts, markFuture, dayNode, dayOf, dayId,
-      GEOMETRY: {
-        EPOCH_YEAR, DAY_W, DAY_H, DAY_GAP, DAY_HDR, DAY_PAD, WEEK_ROWS,
-        MONTH_W, MONTH_H, MONTH_PAD, MONTH_HDR, WEEK_HDR, MONTH_GAP,
-        YEAR_W, YEAR_H, YEAR_PAD, YEAR_HDR, YEAR_GAP, YEAR_STRIDE,
-      },
+      buildCalendar, yearsFor, applyCounts, markFuture, dayNode, dayOf, dayId,
+      GEOMETRY: { DAY_W, DAY_H, DAY_GAP, WEEK_ROWS, MONTH_PAD, MONTH_HDR, WEEK_HDR },
     };
 
   });
@@ -2113,7 +2075,7 @@
       };
     }
 
-    module.exports = { describeNode, pathOf };
+    module.exports = { describeNode };
 
   });
 
@@ -2135,7 +2097,7 @@
 
     const { LRU } = require("./lru");
 
-    const DEFAULT_BUDGET = 96 * 1024 * 1024; // ~96 MB of decoded pixels
+    const BUDGET_BYTES = 96 * 1024 * 1024; // ~96 MB of decoded pixels
     const MAX_INFLIGHT = 4;                  // concurrent decodes
 
     class ImageCache {
@@ -2144,13 +2106,13 @@
        * @param {function} opts.onReady  called when a decode lands (request a repaint)
        * @param {function} opts.resolve  (clip, size) -> image URL, or a list of URLs
        *                                 to try in order (a thumbnail, then the full
-       *                                 picture). Defaults to asset_path.
+       *                                 picture)
        */
-      constructor({ onReady = null, resolve = null, budgetBytes = DEFAULT_BUDGET } = {}) {
+      constructor({ onReady, resolve }) {
         this.onReady = onReady;
-        this.resolve = resolve || defaultResolve;
+        this.resolve = resolve;
         this.cache = new LRU({
-          maxCost: budgetBytes,
+          maxCost: BUDGET_BYTES,
           onEvict: (_k, v) => { if (v && v.close) v.close(); }, // release ImageBitmap
         });
         this.pending = new Map(); // key -> true
@@ -2243,21 +2205,7 @@
       }
     }
 
-    /**
-     * Image clips are stored either inline (content is a data URL) or on disk with
-     * `storage_mode`/`asset_path`, per the columns the test verifiers exercise.
-     */
-    function defaultResolve(clip) {
-      if (clip.asset_path) {
-        return clip.asset_path.startsWith("file:")
-          ? clip.asset_path
-          : "file:///" + String(clip.asset_path).replace(/\\/g, "/").replace(/^\/+/, "");
-      }
-      if (clip.content && clip.content.startsWith("data:")) return clip.content;
-      return null;
-    }
-
-    module.exports = { ImageCache, defaultResolve };
+    module.exports = { ImageCache };
 
   });
 
@@ -2281,10 +2229,12 @@
 
     const HAS_OFFSCREEN = typeof OffscreenCanvas !== "undefined";
 
+    const BUDGET_BYTES = 80 * 1024 * 1024;
+
     class TextureCache {
-      constructor({ budgetBytes = 80 * 1024 * 1024 } = {}) {
+      constructor() {
         this.cache = new LRU({
-          maxCost: budgetBytes,
+          maxCost: BUDGET_BYTES,
           onEvict: (_k, v) => { if (v && typeof v.close === "function") v.close(); },
         });
         this.sizes = new Map(); // key -> Set of sizes painted, to find a stand-in
@@ -2417,12 +2367,12 @@
     const FRAME_TEX_BUDGET_MS = 6; // texture painting allowed per frame
 
     class Renderer2D {
-      constructor(canvas, { imageCache = null, textureCache = null, theme = THEME } = {}) {
+      constructor(canvas, { imageCache, textureCache }) {
         this.canvas = canvas;
         this.ctx = canvas.getContext("2d", { alpha: false });
         this.images = imageCache;
         this.textures = textureCache;
-        this.theme = theme;
+        this.theme = THEME;
         this.dpr = 1;
         this.selectedKey = null;
         this.hoverKey = null;
@@ -2441,7 +2391,8 @@
       }
 
       /** Size the backing store for devicePixelRatio; call on resize. */
-      resize(cssW, cssH, dpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1) {
+      resize(cssW, cssH) {
+        const dpr = window.devicePixelRatio || 1;
         const c = this.canvas;
         c.width = Math.max(1, Math.round(cssW * dpr));
         c.height = Math.max(1, Math.round(cssH * dpr));
@@ -2551,8 +2502,7 @@
         ctx.textBaseline = "middle";
         const cy = sy + (n.hdr + n.weekHdr * 0.55) * s;
         for (let c = 0; c < 7; c++) {
-          const wd = (n.weekStart + c) % 7;
-          const label = long ? L.WEEKDAY_SHORT[wd] : L.WEEKDAY_SHORT[wd][0];
+          const label = long ? L.WEEKDAY_SHORT[c] : L.WEEKDAY_SHORT[c][0];
           const x = sx + (n.pad + c * (n.cellW + n.gap)) * s;
           ctx.fillText(label, x + Math.min(8, cellPx * 0.06), cy);
         }
@@ -3115,7 +3065,7 @@
       };
     }
 
-    module.exports = { Renderer2D, THEME };
+    module.exports = { Renderer2D };
 
   });
 
@@ -3137,6 +3087,8 @@
     //
     // Wheel direction: deltaY > 0 zooms out.
     // ─────────────────────────────────────────────────────────────────────────────
+
+    const { clamp } = require("./viewport");
 
     const DBL_MS = 320;
     const WHEEL_K = 0.0017;      // zoom per pixel of wheel delta
@@ -3469,8 +3421,6 @@
       }
     }
 
-    function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
-
     module.exports = { Controls };
 
   });
@@ -3714,8 +3664,6 @@
       rebuild();
 
       return {
-        rebuild,
-        draw: () => draw(true),
         destroy() {
           ro.disconnect();
           offFrame();
@@ -3762,7 +3710,7 @@
     const Cal = require("./calendar");
     const { describeNode } = require("./describe");
     const { mountTimelineStrip } = require("./timelinestrip");
-    const { CATEGORY_LIST, CATEGORIES, categoryOf } = require("./classify");
+    const { CATEGORIES, categoryOf } = require("./classify");
 
     const LOAD_MIN_PX = 26;          // a day cell at least this wide on screen loads its clips
     const BATCH_MAX_DAYS = 60;       // days per forDays request
@@ -4166,8 +4114,7 @@
       showToday(false);
 
       return {
-        canvas, viewport: vp, renderer, controls, images, textures,
-        categories: CATEGORY_LIST,
+        viewport: vp, renderer, images,
         categoryById: CATEGORIES,
         setSource,
         /** Show an in-memory list of clips (the demo, the harnesses). */
@@ -4180,7 +4127,6 @@
         showToday,
         whenIdle,
         flyTo: (node) => controls.flyTo(node),
-        flyOut: () => controls.flyOut(),
         getTree: () => root,
         dayNode: (y, m, d) => Cal.dayNode(root, y, m, d),
         /** The box that currently frames the view -- "where am I". */
@@ -4276,19 +4222,9 @@
       };
     }
 
-    module.exports = { mountTimeCanvas, mountTimelineStrip, describeNode, memorySource };
+    module.exports = { mountTimeCanvas, mountTimelineStrip };
 
   });
 
   global.ClipCanvasTimeCanvas = require("index");
-  global.ClipCanvasInternals = {
-    layout: require("layout"),
-    textlayout: require("textlayout"),
-    classify: require("classify"),
-    tokens: require("tokens"),
-    describe: require("describe"),
-    lod: require("lod"),
-    viewport: require("viewport"),
-    renderer2d: require("renderer2d"),
-  };
 })(typeof window !== "undefined" ? window : globalThis);

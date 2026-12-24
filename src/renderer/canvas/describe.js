@@ -89,4 +89,4 @@ function describeNode(n) {
   };
 }
 
-module.exports = { describeNode, pathOf };
+module.exports = { describeNode };

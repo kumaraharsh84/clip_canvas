@@ -16,6 +16,8 @@
 // Wheel direction: deltaY > 0 zooms out.
 // ─────────────────────────────────────────────────────────────────────────────
 
+const { clamp } = require("./viewport");
+
 const DBL_MS = 320;
 const WHEEL_K = 0.0017;      // zoom per pixel of wheel delta
 const PINCH_K = 0.012;       // trackpad pinch arrives as ctrl+wheel, in small deltas
@@ -346,7 +348,5 @@ class Controls {
     if (this.lastPointer && !this.dragging) this.scheduleHover();
   }
 }
-
-function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
 module.exports = { Controls };

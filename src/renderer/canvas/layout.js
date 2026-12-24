@@ -522,9 +522,9 @@ function hourKey(date) {
 }
 
 module.exports = {
-  fillDay, emptyDay, stripLayout, clipWeight, node, timeParts,
+  fillDay, emptyDay, node, timeParts,
   DEPTH, CARD_FONT_PX, CARD_LINE_H, CARD_CHAR_W, COL_GAP,
-  BASE_AREA, MIN_FACTOR, MAX_FACTOR, FONT_SCALE_FLOOR, READABLE_PX, MAX_ZOOM,
-  MONTH_SHORT, MONTH_LONG, WEEKDAY_SHORT, WEEKDAY_LONG,
-  toDate, clockLabel, hourLabel, dayLabel, longLabel, hourKey,
+  BASE_AREA, MIN_FACTOR, MAX_FACTOR, FONT_SCALE_FLOOR, READABLE_PX,
+  MONTH_SHORT, MONTH_LONG, WEEKDAY_SHORT,
+  toDate, clockLabel, dayLabel, longLabel, hourKey,
 };

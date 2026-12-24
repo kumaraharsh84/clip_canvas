@@ -199,4 +199,4 @@ function runsAt(rec, i) {
   return r;
 }
 
-module.exports = { tokenizeLine, tokenRecord, runsAt, KEYWORDS };
+module.exports = { tokenRecord, runsAt };

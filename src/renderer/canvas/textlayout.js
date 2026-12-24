@@ -30,26 +30,6 @@
 
 const { LRU } = require("./lru");
 
-// Cache of char advance width per font string. One measureText per font, ever.
-const charWidthCache = new Map();
-
-function charWidth(ctx, font) {
-  let w = charWidthCache.get(font);
-  if (w === undefined) {
-    const prev = ctx.font;
-    ctx.font = font;
-    // "0" is a reliable advance sample; in a true monospace every glyph matches.
-    w = ctx.measureText("0").width;
-    ctx.font = prev;
-    charWidthCache.set(font, w);
-  }
-  return w;
-}
-
-function charsPerLine(ctx, font, innerWidth) {
-  return Math.max(1, Math.floor(innerWidth / charWidth(ctx, font)));
-}
-
 const isSpace = (code) => code === 32 || code === 9;
 
 // ── The one scanner ──────────────────────────────────────────────────────────
@@ -305,7 +285,6 @@ function fitCard(text, innerW, innerH, charW, lineH, colGap, minScale = 0.0005) 
 }
 
 module.exports = {
-  charWidth, charsPerLine,
   countLines, wrapLines, cardFlow, fitCard,
-  TARGET_COL_CHARS, MIN_COL_CHARS, MIN_LINES_PER_COL, MAX_COL_CHARS,
+  MIN_LINES_PER_COL, MAX_COL_CHARS,
 };

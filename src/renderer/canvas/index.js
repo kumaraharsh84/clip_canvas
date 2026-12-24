@@ -26,7 +26,7 @@ const { fillDay, emptyDay, hourKey, timeParts, toDate } = require("./layout");
 const Cal = require("./calendar");
 const { describeNode } = require("./describe");
 const { mountTimelineStrip } = require("./timelinestrip");
-const { CATEGORY_LIST, CATEGORIES, categoryOf } = require("./classify");
+const { CATEGORIES, categoryOf } = require("./classify");
 
 const LOAD_MIN_PX = 26;          // a day cell at least this wide on screen loads its clips
 const BATCH_MAX_DAYS = 60;       // days per forDays request
@@ -430,8 +430,7 @@ function mountTimeCanvas(host, opts = {}) {
   showToday(false);
 
   return {
-    canvas, viewport: vp, renderer, controls, images, textures,
-    categories: CATEGORY_LIST,
+    viewport: vp, renderer, images,
     categoryById: CATEGORIES,
     setSource,
     /** Show an in-memory list of clips (the demo, the harnesses). */
@@ -444,7 +443,6 @@ function mountTimeCanvas(host, opts = {}) {
     showToday,
     whenIdle,
     flyTo: (node) => controls.flyTo(node),
-    flyOut: () => controls.flyOut(),
     getTree: () => root,
     dayNode: (y, m, d) => Cal.dayNode(root, y, m, d),
     /** The box that currently frames the view -- "where am I". */
@@ -540,4 +538,4 @@ function memorySource(clips) {
   };
 }
 
-module.exports = { mountTimeCanvas, mountTimelineStrip, describeNode, memorySource };
+module.exports = { mountTimeCanvas, mountTimelineStrip };

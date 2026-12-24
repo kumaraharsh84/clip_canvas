@@ -236,8 +236,6 @@ function mountTimelineStrip(host, tc) {
   rebuild();
 
   return {
-    rebuild,
-    draw: () => draw(true),
     destroy() {
       ro.disconnect();
       offFrame();

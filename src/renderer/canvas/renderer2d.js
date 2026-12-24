@@ -63,12 +63,12 @@ const TEX_MAX = 512;
 const FRAME_TEX_BUDGET_MS = 6; // texture painting allowed per frame
 
 class Renderer2D {
-  constructor(canvas, { imageCache = null, textureCache = null, theme = THEME } = {}) {
+  constructor(canvas, { imageCache, textureCache }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d", { alpha: false });
     this.images = imageCache;
     this.textures = textureCache;
-    this.theme = theme;
+    this.theme = THEME;
     this.dpr = 1;
     this.selectedKey = null;
     this.hoverKey = null;
@@ -87,7 +87,8 @@ class Renderer2D {
   }
 
   /** Size the backing store for devicePixelRatio; call on resize. */
-  resize(cssW, cssH, dpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1) {
+  resize(cssW, cssH) {
+    const dpr = window.devicePixelRatio || 1;
     const c = this.canvas;
     c.width = Math.max(1, Math.round(cssW * dpr));
     c.height = Math.max(1, Math.round(cssH * dpr));
@@ -197,8 +198,7 @@ class Renderer2D {
     ctx.textBaseline = "middle";
     const cy = sy + (n.hdr + n.weekHdr * 0.55) * s;
     for (let c = 0; c < 7; c++) {
-      const wd = (n.weekStart + c) % 7;
-      const label = long ? L.WEEKDAY_SHORT[wd] : L.WEEKDAY_SHORT[wd][0];
+      const label = long ? L.WEEKDAY_SHORT[c] : L.WEEKDAY_SHORT[c][0];
       const x = sx + (n.pad + c * (n.cellW + n.gap)) * s;
       ctx.fillText(label, x + Math.min(8, cellPx * 0.06), cy);
     }
@@ -761,4 +761,4 @@ function emptyStats() {
   };
 }
 
-module.exports = { Renderer2D, THEME };
+module.exports = { Renderer2D };

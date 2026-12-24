@@ -105,4 +105,4 @@ class Viewport {
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-module.exports = { Viewport, MIN_SCALE, MAX_SCALE, clamp };
+module.exports = { Viewport, clamp };

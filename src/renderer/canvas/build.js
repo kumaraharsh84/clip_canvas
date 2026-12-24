@@ -7,7 +7,7 @@
 // a self-contained IIFE with a ~20-line module registry rather than pulling in
 // a bundler and a dependency tree.
 //
-// Usage:  node src/renderer/canvas/build.js [outfile]
+// Usage:  npm run bundle
 // ─────────────────────────────────────────────────────────────────────────────
 
 const fs = require("fs");
@@ -64,16 +64,6 @@ function build(outFile) {
 
   parts.push(`
   global.ClipCanvasTimeCanvas = require("index");
-  global.ClipCanvasInternals = {
-    layout: require("layout"),
-    textlayout: require("textlayout"),
-    classify: require("classify"),
-    tokens: require("tokens"),
-    describe: require("describe"),
-    lod: require("lod"),
-    viewport: require("viewport"),
-    renderer2d: require("renderer2d"),
-  };
 })(typeof window !== "undefined" ? window : globalThis);
 `);
 
@@ -82,11 +72,6 @@ function build(outFile) {
   return out.length;
 }
 
-if (require.main === module) {
-  const out = process.argv[2] || path.join(__dirname, "..", "timecanvas.bundle.js");
-  fs.mkdirSync(path.dirname(out), { recursive: true });
-  const bytes = build(out);
-  console.log(`built ${out} (${(bytes / 1024).toFixed(1)} KB)`);
-}
-
-module.exports = { build, MODULES };
+const out = path.join(__dirname, "..", "timecanvas.bundle.js");
+const bytes = build(out);
+console.log(`built ${out} (${(bytes / 1024).toFixed(1)} KB)`);

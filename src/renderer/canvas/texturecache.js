@@ -17,10 +17,12 @@ const { LRU } = require("./lru");
 
 const HAS_OFFSCREEN = typeof OffscreenCanvas !== "undefined";
 
+const BUDGET_BYTES = 80 * 1024 * 1024;
+
 class TextureCache {
-  constructor({ budgetBytes = 80 * 1024 * 1024 } = {}) {
+  constructor() {
     this.cache = new LRU({
-      maxCost: budgetBytes,
+      maxCost: BUDGET_BYTES,
       onEvict: (_k, v) => { if (v && typeof v.close === "function") v.close(); },
     });
     this.sizes = new Map(); // key -> Set of sizes painted, to find a stand-in

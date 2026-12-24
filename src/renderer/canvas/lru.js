@@ -11,17 +11,14 @@ class LRU {
     this.onEvict = onEvict;
     this.map = new Map(); // Map preserves insertion order = recency order here
     this.cost = 0;
-    this.hits = 0;
-    this.misses = 0;
   }
 
   get(key) {
     const e = this.map.get(key);
-    if (e === undefined) { this.misses++; return undefined; }
+    if (e === undefined) return undefined;
     // Re-insert to move to the most-recent end.
     this.map.delete(key);
     this.map.set(key, e);
-    this.hits++;
     return e.value;
   }
 
@@ -52,13 +49,7 @@ class LRU {
   }
 
   stats() {
-    const total = this.hits + this.misses;
-    return {
-      entries: this.map.size,
-      cost: this.cost,
-      maxCost: this.maxCost,
-      hitRate: total ? +(this.hits / total).toFixed(3) : 0,
-    };
+    return { entries: this.map.size, cost: this.cost, maxCost: this.maxCost };
   }
 }
 

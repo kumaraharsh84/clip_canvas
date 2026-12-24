@@ -52,7 +52,6 @@ const DEFS = [
 ];
 
 const CATEGORIES = {};
-const CATEGORY_LIST = [];
 
 for (const [id, label, ink, lang] of DEFS) {
   const rgb = hexToRgb(ink);
@@ -88,7 +87,6 @@ for (const [id, label, ink, lang] of DEFS) {
   if (lang === "url") cat.single = TOKEN.LINK;
 
   CATEGORIES[id] = cat;
-  CATEGORY_LIST.push(cat);
 }
 
 // ── Classification ───────────────────────────────────────────────────────────
@@ -432,8 +430,8 @@ function hash01(v) {
 }
 
 module.exports = {
-  CATEGORIES, CATEGORY_LIST, TOKEN, BG, CLASSIFIER_VERSION,
+  CATEGORIES, TOKEN, BG, CLASSIFIER_VERSION,
   categoryOf, detect, blockOf, scoreLanguage,
-  looksLikeTerminal, looksLikeProse, startsLikeSource, looksLikeSql, proseStats,
-  mix, rgbCss, hexToRgb,
+  looksLikeTerminal, looksLikeProse, startsLikeSource, looksLikeSql,
+  mix, rgbCss,
 };

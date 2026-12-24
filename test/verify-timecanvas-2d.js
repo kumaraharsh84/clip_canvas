@@ -114,7 +114,7 @@ for (const yr of cal3.children) {
       if (!inside(d, mo)) outside++;
       const col = Math.round((d.x - mo.x - G.MONTH_PAD) / (G.DAY_W + G.DAY_GAP));
       const wd = new Date(d.time.year, d.time.month - 1, d.time.day).getDay();
-      if (col !== (wd - mo.weekStart + 7) % 7) wrongColumn++;
+      if (col !== wd) wrongColumn++;
       const row = Math.round((d.y - mo.y - G.MONTH_HDR - G.WEEK_HDR) / (G.DAY_H + G.DAY_GAP));
       if (row >= G.WEEK_ROWS) tooManyRows++;
     }

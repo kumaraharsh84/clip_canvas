@@ -59,9 +59,9 @@ const dayId = (year, month, day) => year + "-" + month + "-" + day;
  * Calendar for `years` (ascending, contiguous or not). Every day node gets
  * its permanent rect; `root.dayIndex` maps "y-m-d" to it.
  * @param {number[]} years
- * @param {{weekStart?: number, today?: Date}} [opts]
+ * @param {{today?: Date}} [opts]
  */
-function buildCalendar(years, { weekStart = 0, today = new Date() } = {}) {
+function buildCalendar(years, { today = new Date() } = {}) {
   const root = L.node("root", "All clips", -1, null, 0, null);
   root.labelLong = "All clips";
   root.fixed = true;
@@ -88,10 +88,9 @@ function buildCalendar(years, { weekStart = 0, today = new Date() } = {}) {
         MONTH_W, MONTH_H, MONTH_HDR, MONTH_PAD, DAY_GAP);
       mo.weekHdr = WEEK_HDR;
       mo.cellW = DAY_W;
-      mo.weekStart = weekStart;
       yr.children.push(mo);
 
-      const lead = (new Date(year, m - 1, 1).getDay() - weekStart + 7) % 7;
+      const lead = new Date(year, m - 1, 1).getDay();
       const days = new Date(year, m, 0).getDate();
       for (let d = 1; d <= days; d++) {
         const i = lead + d - 1;
@@ -210,7 +209,6 @@ function applyCounts(root, rows) {
     const k = 0.22 + 0.5 * Math.sqrt(day.count / maxDay);
     day.heat = rgbCss(mix(BG, day.avgRgb, k));
   }
-  root.maxDayCount = maxDay;
   rollUpCounts(root);
 }
 
@@ -272,10 +270,6 @@ function toMs(v) {
 }
 
 module.exports = {
-  buildCalendar, yearsFor, applyCounts, resetCounts, markFuture, dayNode, dayOf, dayId,
-  GEOMETRY: {
-    EPOCH_YEAR, DAY_W, DAY_H, DAY_GAP, DAY_HDR, DAY_PAD, WEEK_ROWS,
-    MONTH_W, MONTH_H, MONTH_PAD, MONTH_HDR, WEEK_HDR, MONTH_GAP,
-    YEAR_W, YEAR_H, YEAR_PAD, YEAR_HDR, YEAR_GAP, YEAR_STRIDE,
-  },
+  buildCalendar, yearsFor, applyCounts, markFuture, dayNode, dayOf, dayId,
+  GEOMETRY: { DAY_W, DAY_H, DAY_GAP, WEEK_ROWS, MONTH_PAD, MONTH_HDR, WEEK_HDR },
 };

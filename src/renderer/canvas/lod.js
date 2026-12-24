@@ -10,11 +10,11 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const LEVEL = {
-  YEARS:  { id: "years",  label: "500%", rank: 4 },
-  MONTHS: { id: "months", label: "400%", rank: 3 },
-  DAYS:   { id: "days",   label: "300%", rank: 2 },
-  HOURS:  { id: "hours",  label: "200%", rank: 1 },
-  CLIPS:  { id: "clips",  label: "100%", rank: 0 },
+  YEARS:  { id: "years",  label: "500%" },
+  MONTHS: { id: "months", label: "400%" },
+  DAYS:   { id: "days",   label: "300%" },
+  HOURS:  { id: "hours",  label: "200%" },
+  CLIPS:  { id: "clips",  label: "100%" },
 };
 
 const BY_DEPTH = [LEVEL.YEARS, LEVEL.MONTHS, LEVEL.DAYS, LEVEL.HOURS, LEVEL.CLIPS];
@@ -35,4 +35,4 @@ function thumbBudget(rect, scale) {
   return Math.min(1024, p2);
 }
 
-module.exports = { LEVEL, levelForDepth, thumbBudget };
+module.exports = { levelForDepth, thumbBudget };

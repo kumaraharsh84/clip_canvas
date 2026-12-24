@@ -15,7 +15,7 @@
 
 const { LRU } = require("./lru");
 
-const DEFAULT_BUDGET = 96 * 1024 * 1024; // ~96 MB of decoded pixels
+const BUDGET_BYTES = 96 * 1024 * 1024; // ~96 MB of decoded pixels
 const MAX_INFLIGHT = 4;                  // concurrent decodes
 
 class ImageCache {
@@ -24,13 +24,13 @@ class ImageCache {
    * @param {function} opts.onReady  called when a decode lands (request a repaint)
    * @param {function} opts.resolve  (clip, size) -> image URL, or a list of URLs
    *                                 to try in order (a thumbnail, then the full
-   *                                 picture). Defaults to asset_path.
+   *                                 picture)
    */
-  constructor({ onReady = null, resolve = null, budgetBytes = DEFAULT_BUDGET } = {}) {
+  constructor({ onReady, resolve }) {
     this.onReady = onReady;
-    this.resolve = resolve || defaultResolve;
+    this.resolve = resolve;
     this.cache = new LRU({
-      maxCost: budgetBytes,
+      maxCost: BUDGET_BYTES,
       onEvict: (_k, v) => { if (v && v.close) v.close(); }, // release ImageBitmap
     });
     this.pending = new Map(); // key -> true
@@ -123,18 +123,4 @@ class ImageCache {
   }
 }
 
-/**
- * Image clips are stored either inline (content is a data URL) or on disk with
- * `storage_mode`/`asset_path`, per the columns the test verifiers exercise.
- */
-function defaultResolve(clip) {
-  if (clip.asset_path) {
-    return clip.asset_path.startsWith("file:")
-      ? clip.asset_path
-      : "file:///" + String(clip.asset_path).replace(/\\/g, "/").replace(/^\/+/, "");
-  }
-  if (clip.content && clip.content.startsWith("data:")) return clip.content;
-  return null;
-}
-
-module.exports = { ImageCache, defaultResolve };
+module.exports = { ImageCache };
