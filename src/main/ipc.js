@@ -44,15 +44,11 @@ function ipcHandlers(host) {
   return {
     // workspaces / boards
     "workspaces:list": () => db.listWorkspaces(),
-    "workspaces:create": (name) => db.createWorkspace(name),
     "workspaces:setActive": (id) => {
       host.setWorkspace(id);
       return { ok: true, activeWorkspaceId: host.workspaceId() };
     },
     "boards:list": (workspaceId) => db.listBoards(workspaceId || host.workspaceId()),
-    "boards:create": ({ workspaceId, name }) => db.createBoard(workspaceId || host.workspaceId(), name),
-    "boards:rename": ({ id, name }) => db.renameBoard(id, name),
-    "boards:delete": (id) => db.deleteBoard(id),
 
     // clips
     "clips:search": (opts) => db.searchClips(scoped(opts)),

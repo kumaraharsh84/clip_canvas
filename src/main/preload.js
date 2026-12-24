@@ -20,8 +20,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 const CHANNELS = [
   // workspaces / boards
-  "workspaces:list", "workspaces:setActive", "workspaces:create",
-  "boards:list", "boards:create", "boards:rename", "boards:delete",
+  "workspaces:list", "workspaces:setActive", "boards:list",
 
   // clips
   "clips:search", "clips:update", "clips:delete", "clips:restore",
@@ -52,8 +51,6 @@ async function safeInvoke(channel, ...args) {
 }
 
 const api = {
-  invoke: safeInvoke,
-
   /**
    * Subscribe to a main-process event. Returns an unsubscribe function --
    * without one, every re-render that subscribes leaks a listener and the
@@ -70,13 +67,9 @@ const api = {
   workspaces: {
     list: () => safeInvoke("workspaces:list"),
     setActive: (id) => safeInvoke("workspaces:setActive", id),
-    create: (name) => safeInvoke("workspaces:create", name),
   },
   boards: {
     list: (workspaceId) => safeInvoke("boards:list", workspaceId),
-    create: (workspaceId, name) => safeInvoke("boards:create", { workspaceId, name }),
-    rename: (id, name) => safeInvoke("boards:rename", { id, name }),
-    remove: (id) => safeInvoke("boards:delete", id),
   },
   clips: {
     search: (opts) => safeInvoke("clips:search", opts),

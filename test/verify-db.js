@@ -60,6 +60,11 @@ function plansOf(db, fn) {
   });
 }
 
+/** @returns {number} its id */
+function addWorkspace(db, name) {
+  return db.db.prepare("INSERT INTO workspaces (name, slug) VALUES (?, ?)").run(name, name.toLowerCase()).lastInsertRowid;
+}
+
 async function run() {
   // ── 1. Exactly one default workspace ─────────────────────────────────────
   console.log("\n-- default workspace --");
@@ -67,8 +72,8 @@ async function run() {
     const p = path.join(TMP, "defaults.db");
     const store = path.join(TMP, "defaults-storage");
     let db = new ClipDatabase(p, store);
-    db.createWorkspace("Archive");
-    db.createWorkspace("Work");
+    addWorkspace(db, "Archive");
+    addWorkspace(db, "Work");
     db.db.prepare("UPDATE workspaces SET is_default = 1").run(); // several defaults, as a damaged database might have
     db.close();
     db = new ClipDatabase(p, store);
@@ -264,7 +269,7 @@ async function run() {
       ok("a text that differs by one space is another card",
          copy("same words ").id !== first.id && cards(10).length === 3);
       ok("so is the same text in another workspace",
-         copy("same words", { workspace_id: db.createWorkspace("Other").id }).id !== first.id);
+         copy("same words", { workspace_id: addWorkspace(db, "Other") }).id !== first.id);
 
       set(11, 0, 1);
       const next = copy("same words");
