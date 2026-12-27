@@ -38,7 +38,6 @@ const { ipcHandlers, registerIpc: registerHandlers } = require("./ipc");
 const pkg = require("../../package.json");
 
 const IS_DEV = process.argv.includes("--dev");
-const POLL_MS = 700;
 
 let win = null;
 let tray = null;
@@ -86,7 +85,7 @@ function start() {
   storageDir = path.join(userData, "storage");
   db = new ClipDatabase(path.join(userData, "clipcanvas.db"), storageDir);
   // No "hotkey" means the defaults (hotkey.js); one is saved only when chosen.
-  settings = new Settings(path.join(userData, "settings.json"), { capturePaused: false });
+  settings = new Settings(path.join(userData, "settings.json"));
 
   // Start with Windows by default, once; after that the tray checkbox
   // decides. Re-registered on every launch so the entry follows the app if
@@ -119,14 +118,11 @@ function start() {
   thumbs.start();
   // `npm run dev -- --settings` opens Settings straight away, for working on it.
   if (IS_DEV && process.argv.includes("--settings")) openSettings();
-
-  app.on("activate", () => { if (!BrowserWindow.getAllWindows().length) createWindow(); });
 }
 
-app.on("window-all-closed", (e) => {
-  // Tray utility: closing the panel must not end the process.
-  e.preventDefault && e.preventDefault();
-});
+// Listening is what keeps the app running with no window open: without this,
+// Electron quits.
+app.on("window-all-closed", () => {});
 
 app.on("will-quit", () => {
   log.info("quitting");
@@ -135,6 +131,16 @@ app.on("will-quit", () => {
   if (thumbs) thumbs.stop();
   if (db) db.close();
 });
+
+const WEB_PREFERENCES = {
+  preload: path.join(__dirname, "preload.js"),
+  contextIsolation: true,
+  nodeIntegration: false,
+  // The preload uses only contextBridge and ipcRenderer, both available in the
+  // sandbox, so the windows get no Node at all.
+  sandbox: true,
+  spellcheck: false,
+};
 
 function createWindow() {
   const { width: sw, height: sh } = screen.getPrimaryDisplay().workAreaSize;
@@ -149,15 +155,7 @@ function createWindow() {
     backgroundColor: "#0d0f12",
     title: "ClipCanvas",
     icon: appIcon(),
-    webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      // The preload uses only contextBridge and ipcRenderer, both available
-      // in the sandbox, so the renderer gets no Node at all.
-      sandbox: true,
-      spellcheck: false,
-    },
+    webPreferences: WEB_PREFERENCES,
   });
 
   win.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
@@ -172,21 +170,16 @@ function createWindow() {
   if (IS_DEV) win.webContents.openDevTools({ mode: "detach" });
 }
 
-/**
- * Renderer errors reach the log too. (Electron 35+ puts level and message on
- * the event; older versions passed them as arguments.)
- */
+/** Renderer errors reach the log too. */
 function logRendererErrors(webContents, label) {
-  webContents.on("console-message", (e, ...old) => {
-    const level = e.level !== undefined ? e.level : old[0];
-    const message = e.message !== undefined ? e.message : old[1];
-    if (level === 3 || level === "error") log.error(label + ":", message);
+  webContents.on("console-message", (e) => {
+    if (e.level === "error") log.error(label + ":", e.message);
   });
 }
 
 /** The Settings window: one at a time, closed (not hidden) when dismissed. */
 function openSettings() {
-  if (settingsWin && !settingsWin.isDestroyed()) {
+  if (settingsWin) {
     if (settingsWin.isMinimized()) settingsWin.restore();
     settingsWin.show();
     settingsWin.focus();
@@ -202,13 +195,7 @@ function openSettings() {
     backgroundColor: "#0d0f12",
     title: "ClipCanvas Settings",
     icon: appIcon(),
-    webPreferences: {
-      preload: path.join(__dirname, "preload.js"),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      spellcheck: false,
-    },
+    webPreferences: WEB_PREFERENCES,
   });
   settingsWin.loadFile(path.join(__dirname, "..", "renderer", "settings.html"));
   settingsWin.once("ready-to-show", () => settingsWin.show());
@@ -335,7 +322,6 @@ function settingsState() {
     stats: db.getStorageStats(), // { clips, images, imageBytes, dbBytes }
     version: app.getVersion(),
     versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
-    homepage: pkg.homepage || null,
   };
 }
 
@@ -368,14 +354,12 @@ function appIcon() {
 }
 
 function showPanel() {
-  if (!win) createWindow();
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
 }
 
 function togglePanel() {
-  if (!win) return createWindow();
   if (win.isVisible() && win.isFocused()) win.hide();
   else showPanel();
 }
@@ -399,7 +383,6 @@ function createWatcher() {
   return new ClipboardWatcher({
     clipboard,
     decodeImage: (bytes) => nativeImage.createFromBuffer(bytes),
-    intervalMs: POLL_MS,
     onText: captureText,
     onImage: captureImage,
     onHealth: (ok) => {
@@ -413,15 +396,7 @@ function createWatcher() {
 }
 
 function captureText(text) {
-  const type = classify(text);
-  const clip = db.addTextCopy({
-    type,
-    content: text,
-    workspace_id: activeWorkspaceId,
-    source: "clipboard",
-    file_size_bytes: Buffer.byteLength(text, "utf8"),
-    storage_mode: "inline",
-  });
+  const clip = db.addTextCopy({ type: classify(text), content: text, workspace_id: activeWorkspaceId });
   if (clip) announceClip(clip);
 }
 
@@ -481,16 +456,16 @@ function registerIpc() {
       broadcast("settings:changed", settingsState());
       return { ok: !!hotkeyActive, hotkey: hotkeyActive, state: settingsState() };
     },
-    suspendHotkey: (on) => { if (on) suspendHotkey(); else resumeHotkey(); },
+    suspendHotkey: (on) => (on ? suspendHotkey() : resumeHotkey()),
     setAutoStart,
     captureState,
     setPaused,
-    openLog: () => { if (log.file) shell.openPath(log.file); return !!log.file; },
+    openLog: () => { if (log.file) shell.openPath(log.file); },
     // Only the project's own page: the renderer never picks what gets opened.
-    openHomepage: () => { if (pkg.homepage) shell.openExternal(pkg.homepage); return !!pkg.homepage; },
+    openHomepage: () => shell.openExternal(pkg.homepage),
     openSettings,
     openStorage: () => shell.openPath(storageDir),
-    hideWindow: () => { if (win) win.hide(); },
+    hideWindow: () => win.hide(),
   });
   registerHandlers(ipcMain, table, (channel, err) => log.error(`IPC "${channel}":`, err));
 }

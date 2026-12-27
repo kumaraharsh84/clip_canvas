@@ -138,8 +138,8 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
   away, so the history can grow without the window slowing down. A new copy
   re-reads the counts and reloads today only.
 - **Isolation.** The window runs with context isolation and a strict
-  Content-Security-Policy. The preload script exposes an allow-list of IPC
-  channels, never `ipcRenderer` itself.
+  Content-Security-Policy. The preload script exposes one function per IPC
+  channel, never `ipcRenderer` itself.
 
 ## Scripts
 
@@ -177,7 +177,7 @@ src/
     log.js             the log file
     settings.js        small settings file (shortcut, pause, start with Windows)
     db.js              SQLite data layer
-    preload.js         allow-listed bridge to the renderer
+    preload.js         the bridge to the windows: one function per channel
     assetProtocol.js   clip-asset:// -- serves stored images
     classifyText.js    the type a captured clip is stored as
   renderer/
@@ -209,7 +209,7 @@ C:\Users\<you>\AppData\Roaming\clipcanvas\logs\              clipcanvas.log: err
 The tray menu opens the storage folder and the log.
 
 - `created_at` is Unix **seconds**. Each clip also stores `year`, `month`,
-  `day`, `weekday` and `hour`, which the time queries group by.
+  `day` and `hour`, which the time queries group by.
 - Tables: `workspaces`, `boards`, `clips`, and `clips_fts`, an external-content
   FTS5 index maintained by triggers.
 - Migrations are additive — `CREATE TABLE IF NOT EXISTS` and guarded

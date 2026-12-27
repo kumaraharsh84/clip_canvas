@@ -8,17 +8,16 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const fs = require("fs");
-const path = require("path");
 const log = require("./log");
 
 class Settings {
-  constructor(file, defaults = {}) {
+  constructor(file) {
     this.file = file;
-    this.data = { ...defaults };
+    this.data = {};
     try {
       Object.assign(this.data, JSON.parse(fs.readFileSync(file, "utf8")));
     } catch (_) {
-      // Missing or unreadable: start from the defaults. The next set() writes it.
+      // Missing or unreadable: start with none. The next set() writes it.
     }
   }
 
@@ -27,14 +26,12 @@ class Settings {
   set(key, value) {
     this.data[key] = value;
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
       const tmp = this.file + ".tmp";
       fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
       fs.renameSync(tmp, this.file);
     } catch (err) {
       log.error("could not save settings:", err.message);
     }
-    return value;
   }
 }
 

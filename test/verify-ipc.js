@@ -2,13 +2,13 @@
 // The three places that must agree about IPC, checked against each other:
 //
 //   src/main/ipc.js      the table of channels the main process answers
-//   src/main/preload.js  the allow-list the windows are held to
+//   src/main/preload.js  the functions the windows are given, one per channel
 //   main.js / renderer   the events sent, and the events listened for
 //
-// A sandboxed preload cannot require ipc.js, so its list is a second copy by
-// necessity. This is what keeps the copy honest: a channel answered but not
-// allowed is dead code, and a channel allowed but not answered is a call that
-// never returns.
+// A sandboxed preload cannot require ipc.js, so it names the channels again by
+// necessity. This is what keeps the two the same: a channel answered but not
+// offered is dead code, and a channel offered but not answered is a call that
+// always fails.
 //
 // Usage:  node test/verify-ipc.js
 // ─────────────────────────────────────────────────────────────────────────────
@@ -42,7 +42,7 @@ const all = (source, re) => [...source.matchAll(re)].map((m) => m[1]);
   const host = new Proxy({}, { get: (_t, k) => (k === "db" ? host : (...a) => a[0]) });
   const table = ipcHandlers(host);
   const answered = Object.keys(table);
-  const allowed = listIn(preload, "CHANNELS");
+  const allowed = all(preload, /safeInvoke\("([^"]+)"/g);
   const events = listIn(preload, "EVENTS");
 
   console.log("\n-- channels --");
@@ -50,10 +50,7 @@ const all = (source, re) => [...source.matchAll(re)].map((m) => m[1]);
      diff(allowed, answered).join(", ") || `${allowed.length} channels`);
   ok("every channel answered is one the windows may call", diff(answered, allowed).length === 0,
      diff(answered, allowed).join(", "));
-  const wrapped = all(preload, /safeInvoke\("([^"]+)"/g);
-  ok("every wrapper in the preload uses an allowed channel", diff(wrapped, allowed).length === 0,
-     diff(wrapped, allowed).join(", ") || `${wrapped.length} wrappers`);
-  ok("no channel is listed twice", new Set(allowed).size === allowed.length);
+  ok("no channel is offered twice", new Set(allowed).size === allowed.length);
 
   console.log("\n-- events --");
   const sent = [...new Set(all(main, /broadcast\("([^"]+)"/g))];

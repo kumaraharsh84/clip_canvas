@@ -7,10 +7,10 @@
 // the clipboard, which routinely includes tokens and passwords, and a renderer
 // that cannot reach the filesystem cannot leak them by accident.
 //
-// Channels are allow-listed rather than forwarded generically. A generic
-// `invoke(channel, ...)` bridge would let any script in the renderer reach any
-// handler the main process ever registers, including ones added later with no
-// thought to whether the renderer should be able to call them.
+// Each channel is a function of its own rather than forwarded generically. A
+// generic `invoke(channel, ...)` bridge would let any script in the renderer
+// reach any handler the main process ever registers, including ones added later
+// with no thought to whether the renderer should be able to call them.
 //
 // Every handler answers with { success, data } or { success, error }; safeInvoke
 // unwraps that so callers get the payload and a throw, not an envelope to check.
@@ -18,58 +18,27 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-const CHANNELS = [
-  // workspaces / boards
-  "workspaces:list", "workspaces:setActive", "boards:list",
-
-  // clips
-  "clips:search", "clips:update", "clips:delete", "clips:restore",
-  "clips:copyBack", "clips:trashSummary",
-  "clips:emptyTrash", "clips:dayCounts", "clips:forDays",
-
-  // app
-  "storage:openFolder",
-  "window:hide",
-  "capture:getState", "capture:setPaused",
-  "settings:get", "settings:setHotkey", "settings:resetHotkey", "settings:suspendHotkey",
-  "settings:setAutoStart",
-  "app:openLog", "app:openHomepage", "window:openSettings",
-];
-
 const EVENTS = ["clip:added", "capture:changed", "settings:changed"];
 
 async function safeInvoke(channel, ...args) {
-  if (!CHANNELS.includes(channel)) {
-    throw new Error(`Blocked IPC channel: ${channel}`);
-  }
   const res = await ipcRenderer.invoke(channel, ...args);
-  if (res && typeof res === "object" && "success" in res) {
-    if (!res.success) throw new Error(res.error || `IPC ${channel} failed`);
-    return res.data;
-  }
-  return res; // handler returned a bare value
+  if (!res.success) throw new Error(res.error);
+  return res.data;
 }
 
 const api = {
-  /**
-   * Subscribe to a main-process event. Returns an unsubscribe function --
-   * without one, every re-render that subscribes leaks a listener and the
-   * clipboard watcher ends up notifying a hundred dead closures.
-   */
+  /** Subscribe to a main-process event. */
   on(event, handler) {
     if (!EVENTS.includes(event)) throw new Error(`Blocked IPC event: ${event}`);
-    const wrapped = (_e, payload) => handler(payload);
-    ipcRenderer.on(event, wrapped);
-    return () => ipcRenderer.removeListener(event, wrapped);
+    ipcRenderer.on(event, (_e, payload) => handler(payload));
   },
 
-  // Convenience wrappers -- the renderer reads better for them.
   workspaces: {
     list: () => safeInvoke("workspaces:list"),
     setActive: (id) => safeInvoke("workspaces:setActive", id),
   },
   boards: {
-    list: (workspaceId) => safeInvoke("boards:list", workspaceId),
+    list: () => safeInvoke("boards:list"),
   },
   clips: {
     search: (opts) => safeInvoke("clips:search", opts),
@@ -77,8 +46,8 @@ const api = {
     remove: (ids) => safeInvoke("clips:delete", ids),
     restore: (ids) => safeInvoke("clips:restore", ids),
     copyBack: (id) => safeInvoke("clips:copyBack", id),
-    trashSummary: (opts) => safeInvoke("clips:trashSummary", opts),
-    emptyTrash: (opts) => safeInvoke("clips:emptyTrash", opts),
+    trashSummary: () => safeInvoke("clips:trashSummary"),
+    emptyTrash: () => safeInvoke("clips:emptyTrash"),
     dayCounts: (opts) => safeInvoke("clips:dayCounts", opts),
     forDays: (opts) => safeInvoke("clips:forDays", opts),
   },
@@ -93,8 +62,8 @@ const api = {
     get: () => safeInvoke("settings:get"),
     setHotkey: (accelerator) => safeInvoke("settings:setHotkey", accelerator),
     resetHotkey: () => safeInvoke("settings:resetHotkey"),
-    suspendHotkey: (on) => safeInvoke("settings:suspendHotkey", !!on),
-    setAutoStart: (on) => safeInvoke("settings:setAutoStart", !!on),
+    suspendHotkey: (on) => safeInvoke("settings:suspendHotkey", on),
+    setAutoStart: (on) => safeInvoke("settings:setAutoStart", on),
   },
   app: {
     openLog: () => safeInvoke("app:openLog"),

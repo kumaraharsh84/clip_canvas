@@ -121,15 +121,14 @@ async function bytesOf(item, type) {
 
 /**
  * Has whatever is on the clipboard asked not to be recorded? `items` is what
- * clipboard.read() gave, if the caller already has it. If the clipboard cannot
- * be asked, this throws rather than answer "no": the poll fails and is tried
+ * clipboard.read() gave. If the clipboard cannot be asked, this throws rather than answer "no": the poll fails and is tried
  * again, which is the safe way round for a secret.
  */
-async function isPrivate(clipboard, items = null) {
+async function isPrivate(clipboard, items) {
   for (const f of IGNORE_FORMATS) if (await clipboard.has(osFormat(f))) return true;
   const flag = osFormat(HISTORY_FORMAT);
   if (!(await clipboard.has(flag))) return false;
-  for (const item of items || await clipboard.read()) {
+  for (const item of items) {
     const type = item.types.find((t) => sameFormat(t, flag));
     if (!type) continue;
     const value = await bytesOf(item, type);

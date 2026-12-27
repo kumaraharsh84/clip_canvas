@@ -55,21 +55,11 @@ function handleAssetProtocol(protocol, storageDir) {
     // other window's requests on this process.
     try {
       const data = await fs.promises.readFile(full);
-      return new Response(data, { headers: { ...CORS, "content-type": mimeFor(full) } });
+      return new Response(data, { headers: { ...CORS, "content-type": "image/png" } });
     } catch (_) {
       return new Response("not found", { status: 404, headers: CORS });
     }
   });
-}
-
-function mimeFor(file) {
-  switch (path.extname(file).toLowerCase()) {
-    case ".png": return "image/png";
-    case ".jpg": case ".jpeg": return "image/jpeg";
-    case ".gif": return "image/gif";
-    case ".webp": return "image/webp";
-    default: return "application/octet-stream";
-  }
 }
 
 module.exports = { registerAssetScheme, handleAssetProtocol };

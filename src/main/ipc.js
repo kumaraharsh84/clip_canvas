@@ -8,9 +8,9 @@
 // writes to anyone's clipboard.
 //
 // preload.js cannot load this file (a sandboxed preload may only require
-// "electron"), so it keeps its own allow-list. test/verify-ipc.js checks that
-// the two lists are the same, and that every event main.js sends is one the
-// preload lets through.
+// "electron"), so it names the channels again. test/verify-ipc.js checks that
+// the two agree, and that every event main.js sends is one the preload lets
+// through.
 //
 // Pure: no Electron here. Everything Electron-shaped comes in through `host`.
 // ─────────────────────────────────────────────────────────────────────────────
@@ -29,8 +29,8 @@
  * @param {function} host.setAutoStart     (on) => void
  * @param {function} host.captureState     () => { paused, error }
  * @param {function} host.setPaused        (paused) => void
- * @param {function} host.openLog          () => boolean, whether there is a log
- * @param {function} host.openHomepage     () => boolean, whether there is a page
+ * @param {function} host.openLog          () => void
+ * @param {function} host.openHomepage     () => void
  * @param {function} host.openSettings     () => void
  * @param {function} host.openStorage      () => void
  * @param {function} host.hideWindow       () => void
@@ -38,46 +38,38 @@
  */
 function ipcHandlers(host) {
   const { db } = host;
-  const scoped = (opts = {}) => ({ ...opts, workspaceId: opts.workspaceId || host.workspaceId() });
-  const list = (v) => (Array.isArray(v) ? v : [v]);
+  const scoped = (opts) => ({ ...opts, workspaceId: host.workspaceId() });
 
   return {
     // workspaces / boards
     "workspaces:list": () => db.listWorkspaces(),
-    "workspaces:setActive": (id) => {
-      host.setWorkspace(id);
-      return { ok: true, activeWorkspaceId: host.workspaceId() };
-    },
-    "boards:list": (workspaceId) => db.listBoards(workspaceId || host.workspaceId()),
+    "workspaces:setActive": (id) => host.setWorkspace(id),
+    "boards:list": () => db.listBoards(host.workspaceId()),
 
-    // clips
+    // clips, of the active workspace
     "clips:search": (opts) => db.searchClips(scoped(opts)),
     "clips:update": ({ id, patch }) => db.updateClip(id, patch),
-    "clips:delete": (ids) => {
-      const result = db.deleteClips(list(ids));
-      host.clipsDeleted();
-      return result;
-    },
-    "clips:restore": (ids) => db.restoreClips(list(ids)),
-    "clips:copyBack": async (id) => { await host.copyBack(id); return { ok: true, id }; },
-    "clips:trashSummary": (opts) => db.getTrashSummary(scoped(opts)),
-    "clips:emptyTrash": (opts) => db.emptyTrash(scoped(opts)),
+    "clips:delete": (ids) => { db.deleteClips(ids); host.clipsDeleted(); },
+    "clips:restore": (ids) => db.restoreClips(ids),
+    "clips:copyBack": (id) => host.copyBack(id),
+    "clips:trashSummary": () => db.getTrashSummary(scoped()),
+    "clips:emptyTrash": () => db.emptyTrash(scoped()),
     "clips:dayCounts": (opts) => db.getDayCounts(scoped(opts)),
     "clips:forDays": (opts) => db.getClipsForDays(scoped(opts)),
 
     // app
-    "storage:openFolder": () => { host.openStorage(); return { ok: true }; },
-    "window:hide": () => { host.hideWindow(); return null; },
+    "storage:openFolder": () => host.openStorage(),
+    "window:hide": () => host.hideWindow(),
     "capture:getState": () => host.captureState(),
     "capture:setPaused": (paused) => { host.setPaused(paused); return host.captureState(); },
     "settings:get": () => host.settingsState(),
     "settings:setHotkey": (accelerator) => host.setHotkey(accelerator),
     "settings:resetHotkey": () => host.resetHotkey(),
-    "settings:suspendHotkey": (on) => { host.suspendHotkey(!!on); return true; },
-    "settings:setAutoStart": (on) => { host.setAutoStart(!!on); return host.settingsState(); },
-    "app:openLog": () => ({ ok: !!host.openLog() }),
-    "app:openHomepage": () => ({ ok: !!host.openHomepage() }),
-    "window:openSettings": () => { host.openSettings(); return null; },
+    "settings:suspendHotkey": (on) => host.suspendHotkey(on),
+    "settings:setAutoStart": (on) => { host.setAutoStart(on); return host.settingsState(); },
+    "app:openLog": () => host.openLog(),
+    "app:openHomepage": () => host.openHomepage(),
+    "window:openSettings": () => host.openSettings(),
   };
 }
 

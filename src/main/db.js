@@ -119,18 +119,12 @@ class ClipDatabase {
         file_size_bytes INTEGER NOT NULL DEFAULT 0,
         source TEXT DEFAULT 'clipboard',
         tags TEXT DEFAULT '[]',
-        group_id TEXT DEFAULT NULL,
         workspace_id INTEGER,
         board_id INTEGER DEFAULT NULL,
         is_starred INTEGER NOT NULL DEFAULT 0,
         is_archived INTEGER NOT NULL DEFAULT 0,
         is_pinned INTEGER NOT NULL DEFAULT 0,
         deleted_at INTEGER DEFAULT NULL,
-        canvas_x REAL DEFAULT NULL,
-        canvas_y REAL DEFAULT NULL,
-        pos_x REAL DEFAULT NULL,
-        pos_y REAL DEFAULT NULL,
-        is_free_position INTEGER NOT NULL DEFAULT 0,
         created_at INTEGER DEFAULT (strftime('%s','now')),
         updated_at INTEGER DEFAULT (strftime('%s','now')),
         FOREIGN KEY (workspace_id) REFERENCES workspaces(id),
@@ -147,15 +141,10 @@ class ClipDatabase {
     };
     addColumn("clips", "asset_path", "TEXT DEFAULT NULL");
     addColumn("clips", "asset_hash", "TEXT DEFAULT NULL");
-    addColumn("clips", "storage_mode", "TEXT DEFAULT 'inline'");
     addColumn("clips", "thumbnail_path", "TEXT DEFAULT NULL");
-    addColumn("clips", "original_path", "TEXT DEFAULT NULL");
-    addColumn("clips", "mime_type", "TEXT DEFAULT NULL");
-    addColumn("clips", "migration_verified", "INTEGER DEFAULT 0");
     addColumn("clips", "year", "INTEGER DEFAULT NULL");
     addColumn("clips", "month", "INTEGER DEFAULT NULL");
     addColumn("clips", "day", "INTEGER DEFAULT NULL");
-    addColumn("clips", "weekday", "INTEGER DEFAULT NULL");
     addColumn("clips", "hour", "INTEGER DEFAULT NULL");
     // v6: the canvas category ("js", "prose", ...), and the classifier version
     // that produced it -- see backfillCategories().
@@ -331,17 +320,17 @@ class ClipDatabase {
 
   // ── Reading clips ──────────────────────────────────────────────────────────
   /**
-   * Shared WHERE builder. `filter` is one of:
+   * Shared WHERE condition, never empty. `filter` is one of:
    *   active (default) | starred | pinned | archived | trash | all
    */
-  clipWhere(opts = {}) {
+  clipWhere(opts) {
     const where = [];
     const params = [];
 
     if (opts.workspaceId) { where.push("c.workspace_id = ?"); params.push(opts.workspaceId); }
     if (opts.boardId) { where.push("c.board_id = ?"); params.push(opts.boardId); }
 
-    switch (opts.filter || "active") {
+    switch (opts.filter) {
       case "trash": where.push("c.deleted_at IS NOT NULL"); break;
       case "starred": where.push("c.deleted_at IS NULL AND c.is_starred = 1"); break;
       case "pinned": where.push("c.deleted_at IS NULL AND c.is_pinned = 1"); break;
@@ -350,7 +339,7 @@ class ClipDatabase {
       case "all": where.push("c.deleted_at IS NULL AND c.is_archived IN (0, 1)"); break;
       default: where.push("c.deleted_at IS NULL AND c.is_archived = 0"); break;
     }
-    return { sql: where.length ? "WHERE " + where.join(" AND ") : "", params };
+    return { sql: where.join(" AND "), params };
   }
 
   /**
@@ -364,7 +353,7 @@ class ClipDatabase {
    * Runs after every capture. With the default filter it is answered from
    * idx_clips_day_counts alone; a column added here must be added there.
    */
-  getDayCounts(opts = {}) {
+  getDayCounts(opts) {
     const { sql, params } = this.clipWhere(opts);
     return this.db.prepare(`
       SELECT c.year AS year, c.month AS month, c.day AS day,
@@ -373,7 +362,7 @@ class ClipDatabase {
              MIN(c.created_at) AS t0, MAX(c.created_at) AS t1, SUM(c.created_at) AS ts,
              MAX(COALESCE(c.updated_at, c.created_at)) AS v,
              MAX(c.deleted_at) AS dv
-        FROM clips c ${sql} ${sql ? "AND" : "WHERE"} c.year IS NOT NULL
+        FROM clips c WHERE ${sql} AND c.year IS NOT NULL
        GROUP BY c.year, c.month, c.day, category
     `).all(...params);
   }
@@ -384,28 +373,27 @@ class ClipDatabase {
    * past DAY_REQUEST_MAX_CLIPS is left out rather than half-loaded, and the
    * canvas asks for it again later.
    */
-  getClipsForDays(opts = {}) {
-    const days = (Array.isArray(opts.days) ? opts.days : []).slice(0, DAY_REQUEST_MAX_DAYS);
+  getClipsForDays(opts) {
+    const days = opts.days.slice(0, DAY_REQUEST_MAX_DAYS);
     const { sql, params } = this.clipWhere(opts);
     const count = this.db.prepare(
-      `SELECT COUNT(*) AS n FROM clips c ${sql} ${sql ? "AND" : "WHERE"} c.year = ? AND c.month = ? AND c.day = ?`
+      `SELECT COUNT(*) AS n FROM clips c WHERE ${sql} AND c.year = ? AND c.month = ? AND c.day = ?`
     );
     const rows = this.db.prepare(`
-      SELECT c.* FROM clips c ${sql} ${sql ? "AND" : "WHERE"} c.year = ? AND c.month = ? AND c.day = ?
+      SELECT c.* FROM clips c WHERE ${sql} AND c.year = ? AND c.month = ? AND c.day = ?
        ORDER BY c.created_at ASC, c.id ASC
        LIMIT ?
     `);
 
     const out = [];
     let budget = DAY_REQUEST_MAX_CLIPS;
-    for (const d of days) {
-      const y = Number(d.year), m = Number(d.month), dd = Number(d.day);
-      const n = count.get(...params, y, m, dd).n;
+    for (const { year, month, day } of days) {
+      const n = count.get(...params, year, month, day).n;
       // One pathological day bigger than the whole budget still loads, capped,
       // so it can never be skipped forever.
       if (n > budget && out.length) continue;
-      const clips = rows.all(...params, y, m, dd, DAY_REQUEST_MAX_CLIPS).map(hydrate);
-      out.push({ year: y, month: m, day: dd, clips });
+      const clips = rows.all(...params, year, month, day, DAY_REQUEST_MAX_CLIPS).map(hydrate);
+      out.push({ year, month, day, clips });
       budget -= clips.length;
     }
     return out;
@@ -426,14 +414,10 @@ class ClipDatabase {
    * newest that many are ranked. A query that matches fewer is ranked in
    * full. Either way the cost does not grow with the history.
    */
-  searchClips(opts = {}) {
-    const raw = String(opts.query || "").trim();
+  searchClips(opts) {
+    const raw = opts.query.trim();
     if (!raw) return [];
-
-    const where = ["c.deleted_at IS NULL"];
-    const params = [];
-    if (opts.workspaceId) { where.push("c.workspace_id = ?"); params.push(opts.workspaceId); }
-    if (opts.boardId) { where.push("c.board_id = ?"); params.push(opts.boardId); }
+    const { sql, params } = this.clipWhere({ ...opts, filter: "all" });
 
     try {
       const match = ftsQuery(raw);
@@ -449,7 +433,7 @@ class ClipDatabase {
           FROM clips_fts
           JOIN clips c ON c.id = clips_fts.rowid
          WHERE clips_fts MATCH ? AND clips_fts.rowid >= ?
-           AND ${where.join(" AND ")}
+           AND ${sql}
          ORDER BY rank
          LIMIT ?
       `);
@@ -467,7 +451,7 @@ class ClipDatabase {
       const like = "%" + raw.replace(/[%_]/g, "") + "%";
       return this.db.prepare(`
         SELECT c.* FROM clips c
-         WHERE ${where.join(" AND ")}
+         WHERE ${sql}
            AND (c.content LIKE ? OR c.title LIKE ? OR c.tags LIKE ?)
          ORDER BY c.created_at DESC
          LIMIT ?
@@ -477,7 +461,7 @@ class ClipDatabase {
 
   // ── Time columns ───────────────────────────────────────────────────────────
   /**
-   * Fill year/month/day/weekday/hour for rows where they are NULL.
+   * Fill year/month/day/hour for rows where they are NULL.
    * SQLite's strftime is used rather than JS so the whole thing is one
    * statement; '%s' values are seconds, hence the 'unixepoch' modifier.
    */
@@ -487,7 +471,6 @@ class ClipDatabase {
         year    = CAST(strftime('%Y', created_at, 'unixepoch', 'localtime') AS INTEGER),
         month   = CAST(strftime('%m', created_at, 'unixepoch', 'localtime') AS INTEGER),
         day     = CAST(strftime('%d', created_at, 'unixepoch', 'localtime') AS INTEGER),
-        weekday = CAST(strftime('%w', created_at, 'unixepoch', 'localtime') AS INTEGER),
         hour    = CAST(strftime('%H', created_at, 'unixepoch', 'localtime') AS INTEGER)
       WHERE year IS NULL OR month IS NULL OR day IS NULL OR hour IS NULL
     `).run();
@@ -500,16 +483,14 @@ class ClipDatabase {
 
     const info = this.db.prepare(`
       INSERT INTO clips (
-        type, content, title, file_size_bytes, source, tags,
-        workspace_id, board_id, storage_mode, asset_path, asset_hash,
-        thumbnail_path, mime_type,
-        created_at, updated_at, year, month, day, weekday, hour,
+        type, content, title, file_size_bytes, tags, workspace_id,
+        asset_path, asset_hash, thumbnail_path,
+        created_at, updated_at, year, month, day, hour,
         category, category_v
       ) VALUES (
-        @type, @content, @title, @file_size_bytes, @source, @tags,
-        @workspace_id, @board_id, @storage_mode, @asset_path, @asset_hash,
-        @thumbnail_path, @mime_type,
-        @created_at, @updated_at, @year, @month, @day, @weekday, @hour,
+        @type, @content, @title, @file_size_bytes, @tags, @workspace_id,
+        @asset_path, @asset_hash, @thumbnail_path,
+        @created_at, @updated_at, @year, @month, @day, @hour,
         @category, @category_v
       )
     `).run({
@@ -517,19 +498,14 @@ class ClipDatabase {
       content: clip.content ?? null,
       title: clip.title ?? null,
       file_size_bytes: clip.file_size_bytes ?? (clip.content ? Buffer.byteLength(clip.content) : 0),
-      source: clip.source ?? "clipboard",
-      tags: JSON.stringify(clip.tags ?? autoTags(clip)),
+      tags: JSON.stringify(autoTags(clip)),
       workspace_id: clip.workspace_id ?? null,
-      board_id: clip.board_id ?? null,
-      storage_mode: clip.storage_mode ?? "inline",
       asset_path: clip.asset_path ?? null,
       asset_hash: clip.asset_hash ?? null,
       thumbnail_path: clip.thumbnail_path ?? null,
-      mime_type: clip.mime_type ?? null,
       created_at: now,
       updated_at: now,
-      year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(),
-      weekday: d.getDay(), hour: d.getHours(),
+      year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(),
       category: categorize(clip),
       category_v: CLASSIFIER_VERSION,
     });
@@ -565,7 +541,6 @@ class ClipDatabase {
    * must show. Runs on every text copy, so it reads that day's clips only.
    */
   findTextOfDay(workspaceId, type, content, date) {
-    if (content == null) return null;
     return this.db.prepare(`
       SELECT id, created_at, copy_times FROM clips
        WHERE workspace_id IS ? AND deleted_at IS NULL AND is_archived = 0
@@ -575,7 +550,7 @@ class ClipDatabase {
     `).get(workspaceId ?? null, date.getFullYear(), date.getMonth() + 1, date.getDate(), type, content) || null;
   }
 
-  updateClip(id, patch = {}) {
+  updateClip(id, patch) {
     const allowed = ["title", "is_starred", "is_archived", "is_pinned"];
     const sets = [];
     const params = [];
@@ -595,28 +570,21 @@ class ClipDatabase {
     const stmt = this.db.prepare(
       "UPDATE clips SET deleted_at = strftime('%s','now') WHERE id = ? AND deleted_at IS NULL"
     );
-    let n = 0;
-    this.db.transaction(() => { for (const id of ids) n += stmt.run(id).changes; })();
-    return { deleted: n };
+    this.db.transaction(() => { for (const id of ids) stmt.run(id); })();
   }
 
   restoreClips(ids) {
     const stmt = this.db.prepare(
       "UPDATE clips SET deleted_at = NULL, updated_at = strftime('%s','now') WHERE id = ?"
     );
-    let n = 0;
-    this.db.transaction(() => { for (const id of ids) n += stmt.run(id).changes; })();
-    return { restored: n };
+    this.db.transaction(() => { for (const id of ids) stmt.run(id); })();
   }
 
-  getTrashSummary({ workspaceId } = {}) {
-    const where = "WHERE deleted_at IS NOT NULL" + (workspaceId ? " AND workspace_id = ?" : "");
-    const params = workspaceId ? [workspaceId] : [];
-    const row = this.db.prepare(
-      `SELECT COUNT(*) AS count, COALESCE(SUM(file_size_bytes),0) AS bytes,
-              MIN(deleted_at) AS oldest FROM clips ${where}`
-    ).get(...params);
-    return { count: row.count, bytes: row.bytes, oldest: row.oldest };
+  getTrashSummary({ workspaceId }) {
+    return this.db.prepare(`
+      SELECT COUNT(*) AS count, COALESCE(SUM(file_size_bytes), 0) AS bytes
+        FROM clips WHERE deleted_at IS NOT NULL AND workspace_id = ?
+    `).get(workspaceId);
   }
 
   /**
@@ -625,13 +593,12 @@ class ClipDatabase {
    * file goes only when no remaining clip points at it. Removal is
    * best-effort: a missing or locked file is left behind, never the row.
    */
-  emptyTrash({ workspaceId } = {}) {
-    const where = "WHERE deleted_at IS NOT NULL" + (workspaceId ? " AND workspace_id = ?" : "");
-    const params = workspaceId ? [workspaceId] : [];
+  emptyTrash({ workspaceId }) {
+    const where = "WHERE deleted_at IS NOT NULL AND workspace_id = ?";
     const rows = this.db.prepare(
       `SELECT asset_path, thumbnail_path, asset_hash FROM clips ${where}`
-    ).all(...params);
-    const info = this.db.prepare(`DELETE FROM clips ${where}`).run(...params);
+    ).all(workspaceId);
+    this.db.prepare(`DELETE FROM clips ${where}`).run(workspaceId);
 
     // Clips share a file only when they share its hash, so the index on
     // asset_hash answers "does anyone still use it" without reading the table.
@@ -639,16 +606,14 @@ class ClipDatabase {
       "SELECT 1 FROM clips WHERE asset_hash = ? AND (asset_path = ? OR thumbnail_path = ?) LIMIT 1"
     );
     const done = new Set();
-    let filesRemoved = 0;
     for (const r of rows) {
       for (const rel of [r.asset_path, r.thumbnail_path]) {
         if (!rel || done.has(rel)) continue;
         done.add(rel);
         if (r.asset_hash && stillUsed.get(r.asset_hash, rel, rel)) continue;
-        try { fs.unlinkSync(path.join(this.storageDir, rel)); filesRemoved++; } catch (_) {}
+        try { fs.unlinkSync(path.join(this.storageDir, rel)); } catch (_) {}
       }
     }
-    return { removed: info.changes, filesRemoved };
   }
 
   // ── Stored images (images.js) ──────────────────────────────────────────────
@@ -697,14 +662,13 @@ class ClipDatabase {
              COALESCE(SUM(CASE WHEN type = 'image' THEN file_size_bytes END), 0) AS imageBytes
         FROM clips WHERE deleted_at IS NULL
     `).get();
-    return { ...row, dbBytes: safeSize(this.dbPath) };
+    return { ...row, dbBytes: fs.statSync(this.dbPath).size };
   }
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 /** Rows come back with tags and copy_times as JSON strings; give the renderer arrays. */
 function hydrate(row) {
-  if (!row) return row;
   let tags = [];
   if (row.tags) {
     try { tags = JSON.parse(row.tags); } catch (_) { tags = []; }
@@ -740,10 +704,6 @@ function autoTags(clip) {
     try { tags.push(new URL(clip.content).hostname.replace(/^www\./, "")); } catch (_) {}
   }
   return tags;
-}
-
-function safeSize(p) {
-  try { return fs.statSync(p).size; } catch (_) { return 0; }
 }
 
 module.exports = { ClipDatabase, SEARCH_RECENT_MATCHES };

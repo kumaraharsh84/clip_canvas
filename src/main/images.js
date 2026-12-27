@@ -31,8 +31,7 @@ const THUMB_WIDTH = 512; // the canvas asks for the full picture above this (ren
 
 /** images/2026/09/img-x.png -> thumbs/2026/09/img-x.png */
 function thumbPathFor(assetRel) {
-  const rel = String(assetRel).replace(/\\/g, "/");
-  return "thumbs/" + (rel.startsWith("images/") ? rel.slice("images/".length) : rel);
+  return assetRel.replace(/^images\//, "thumbs/");
 }
 
 /** PNG bytes of `img` at THUMB_WIDTH, or null when it is already that narrow. */
@@ -78,16 +77,13 @@ async function storeImage({ db, storageDir, img, hash, png = null, workspaceId }
     type: "image",
     content: null,
     workspace_id: workspaceId,
-    source: "clipboard",
-    storage_mode: "local",
     asset_hash: hash,
-    mime_type: "image/png",
     title: `Image ${width}x${height}`,
   };
 
   // The same pixels, stored before and still on disk: share that file. This
   // also skips the PNG encode, the slowest part of capturing a screenshot.
-  const twin = hash ? db.findImageByHash(hash) : null;
+  const twin = db.findImageByHash(hash);
   if (twin && fs.existsSync(path.join(storageDir, twin.asset_path))) {
     return db.addClip({
       ...clip,
