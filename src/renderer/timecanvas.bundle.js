@@ -2136,6 +2136,7 @@
       time: "#b8c7d4",
       hover: "#e8f0f6",
       selected: "#ffcc55",
+      markedWash: "rgba(255,204,85,0.18)",
       now: "#39d98a",
       dayEmpty: "#0e1319",
       dayFuture: "#0c1015",
@@ -2164,6 +2165,8 @@
         this.theme = THEME;
         this.dpr = 1;
         this.selectedKey = null;
+        this.marked = new Map(); // clips selected together, by id (index.js)
+        this.box = null;         // the selection box being drawn, in world units
         this.hoverKey = null;
         this.nowKey = null;
         this.todayKey = null;
@@ -2206,6 +2209,7 @@
         ctx.textBaseline = "top";
 
         this.drawNode(tree);
+        if (this.box) this.drawBox(this.box);
 
         const level = levelInside(this.framedNode(tree, vp).depth);
         this.stats.level = level.id;
@@ -2227,6 +2231,17 @@
         const sy = (n.y - this.vp.y) * s;
         if (n.clip) this.drawCard(n, sx, sy, sw, sh);
         else this.drawContainer(n, sx, sy, sw, sh);
+      }
+
+      drawBox(b) {
+        const ctx = this.ctx;
+        const s = this.vp.scale;
+        const rect = [(b.x0 - this.vp.x) * s, (b.y0 - this.vp.y) * s, (b.x1 - b.x0) * s, (b.y1 - b.y0) * s];
+        ctx.fillStyle = this.theme.markedWash;
+        ctx.fillRect(...rect);
+        ctx.strokeStyle = this.theme.selected;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(...rect);
       }
 
       // ── Containers: year / month / day / hour ──────────────────────────────────
@@ -2454,13 +2469,16 @@
         const s = this.vp.scale;
         const cat = n.cat;
         this.stats.cards++;
+        const marked = this.marked.has(n.clip.id);
+        const selected = this.selectedKey === n.key;
+        const hovered = this.hoverKey === n.key;
 
         // Distance 1: a mosaic tile.
         if (sw < TEXTURE_MIN_PX || sh < TEXTURE_MIN_PX) {
-          ctx.fillStyle = n.block;
+          ctx.fillStyle = marked ? this.theme.selected : n.block;
           ctx.fillRect(sx, sy, sw, sh);
-          if (this.selectedKey === n.key || this.hoverKey === n.key) {
-            ctx.strokeStyle = this.selectedKey === n.key ? this.theme.selected : this.theme.hover;
+          if (selected || hovered) {
+            ctx.strokeStyle = selected ? this.theme.selected : this.theme.hover;
             ctx.lineWidth = 1.5;
             ctx.strokeRect(sx - 1, sy - 1, sw + 2, sh + 2);
           }
@@ -2482,9 +2500,11 @@
 
         this.drawCardHeader(n, sx, sy, sw, hdrPx, padPx);
 
-        const selected = this.selectedKey === n.key;
-        const hovered = this.hoverKey === n.key;
-        if (selected) {
+        if (marked) {
+          ctx.fillStyle = this.theme.markedWash;
+          ctx.fillRect(sx, sy, sw, sh);
+        }
+        if (selected || marked) {
           ctx.strokeStyle = this.theme.selected;
           ctx.lineWidth = 2;
           ctx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
@@ -2846,6 +2866,7 @@
     //   wheel / pinch    smooth zoom toward the cursor
     //   drag             pan, with inertia when released while moving
     //   click            select a clip
+    //   Shift+drag       draw a box: every clip in it   Ctrl+click   one more, or less
     //   double-click     fly into the box under the cursor
     //   right-click      fly back out one level
     //   F / Home         fit everything        + / -   zoom        arrows   pan
@@ -2868,13 +2889,14 @@
       /**
        * @param {HTMLCanvasElement} canvas
        * @param {Viewport} vp
-       * @param {object} hooks  { onChange, pick, onPick, onHover, onFit, onToday }
+       * @param {object} hooks  { onChange, pick, onPick, onToggle, onBox, onHover, onFit, onToday }
        */
       constructor(canvas, vp, hooks) {
         this.canvas = canvas;
         this.vp = vp;
         this.hooks = hooks;
         this.dragging = false;
+        this.boxFrom = null; // the first corner of a selection box being drawn
         this.moved = 0;
         this.last = { x: 0, y: 0 };
         this.lastT = 0;
@@ -2905,6 +2927,9 @@
         const r = this.canvas.getBoundingClientRect();
         return { x: e.clientX - r.left, y: e.clientY - r.top };
       }
+
+      /** The world point under a point of the canvas. */
+      world(p) { return { x: this.vp.toWorldX(p.x), y: this.vp.toWorldY(p.y) }; }
 
       // ── Smooth zoom ────────────────────────────────────────────────────────────
       onWheel(e) {
@@ -2955,8 +2980,10 @@
         this.last = this.local(e);
         this.lastT = performance.now();
         this.vel = { x: 0, y: 0 };
+        // In world units, so that zooming while drawing the box does not move it.
+        this.boxFrom = e.shiftKey ? this.world(this.last) : null;
         this.canvas.setPointerCapture(e.pointerId);
-        this.canvas.style.cursor = "grabbing";
+        this.canvas.style.cursor = this.boxFrom ? "crosshair" : "grabbing";
       }
 
       onMove(e) {
@@ -2973,6 +3000,11 @@
         const dx = p.x - this.last.x;
         const dy = p.y - this.last.y;
         this.moved += Math.abs(dx) + Math.abs(dy);
+        if (this.boxFrom) {
+          this.last = p;
+          if (this.moved > 4) this.hooks.onBox(rectOf(this.boxFrom, this.world(p)));
+          return;
+        }
         // Smoothed px/ms, so one jittery sample at release does not fling you off.
         this.vel.x = this.vel.x * 0.6 + (dx / dt) * 0.4;
         this.vel.y = this.vel.y * 0.6 + (dy / dt) * 0.4;
@@ -2989,12 +3021,15 @@
         const p = this.local(e);
 
         if (this.moved > 4) {
+          if (this.boxFrom) { this.hooks.onBox(null); return; }
           // Only fling if the pointer was still moving when released.
           if (performance.now() - this.lastT < 80) this.startInertia();
           return;
         }
 
         const node = this.pickAt(p);
+        if (e.ctrlKey || e.shiftKey) { this.lastClick.t = 0; this.hooks.onToggle(node); return; }
+
         const now = Date.now();
         const dbl = now - this.lastClick.t < DBL_MS &&
                     Math.hypot(p.x - this.lastClick.x, p.y - this.lastClick.y) < 8;
@@ -3152,6 +3187,11 @@
         // What is under a still cursor changes when the canvas moves beneath it.
         if (this.lastPointer && !this.dragging) this.scheduleHover();
       }
+    }
+
+    /** The rect between two corners, whichever way it was drawn. */
+    function rectOf(a, b) {
+      return { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
     }
 
     module.exports = { Controls };
@@ -3413,6 +3453,9 @@
      * @param {HTMLElement} host      container element (sized by CSS)
      * @param {object}      opts
      * @param {function}    opts.onSelect     (clipOrNull, node) => void
+     * @param {function}    opts.onMarks      (clips, leftOut) => void -- the clips selected
+     *                                        together, and how many starred or pinned
+     *                                        ones were left out
      * @param {function}    opts.onHover      (nodeOrNull) => void
      * @param {function}    opts.onFrame      (stats) => void
      * @param {function}    opts.resolveImage (clip, size) => URLs to try, in order, for a
@@ -3498,7 +3541,7 @@
         sourceGen++;
         countsReady = false;
         unloadAll();
-        renderer.selectedKey = null;
+        select(null);
         if (!(await refreshCounts())) return;
         if (view === "today") showToday(false);
         else if (view === "fit") fitAll(false);
@@ -3767,7 +3810,67 @@
         renderer.selectedKey = clipNode ? clipNode.key : null;
         selectedClip = clipNode ? clipNode.clip : null;
         invalidate();
+        if (marked.size) mark(new Map());
         if (opts.onSelect) opts.onSelect(clipNode ? clipNode.clip : null, clipNode);
+      }
+
+      // ── Many clips at once ─────────────────────────────────────────────────────
+      // Kept by id, not by card: a card may be laid out again, or dropped with its
+      // day, while its clip is marked. One clip is open (select) or several are
+      // marked, never both.
+      let marked = new Map(); // clip id -> row
+      let boxBase = null;     // what was marked before the box being drawn
+
+      function mark(next, leftOut = 0) {
+        marked = renderer.marked = next;
+        invalidate();
+        if (opts.onMarks) opts.onMarks([...next.values()], leftOut);
+      }
+
+      /** Mark a clip, or take its mark away. A clip that is open joins in. */
+      function toggleMark(node) {
+        if (!node || !node.clip) return;
+        const next = new Map(marked);
+        if (selectedClip) { next.set(selectedClip.id, selectedClip); select(null); }
+        if (!next.delete(node.clip.id)) next.set(node.clip.id, node.clip);
+        mark(next);
+      }
+
+      /**
+       * Mark `base` and the clips of the cards in a world rect. Starred and pinned
+       * ones are left out, or sweeping up many would delete one unnoticed; a
+       * Ctrl+click still marks them.
+       */
+      function markIn(rect, base, wanted = () => true) {
+        if (selectedClip) select(null);
+        const next = new Map(base);
+        let leftOut = 0;
+        (function walk(n) {
+          if (!intersects(n, rect)) return;
+          if (!n.clip) { n.children.forEach(walk); return; }
+          if (next.has(n.clip.id) || !wanted(n)) return;
+          if (n.clip.is_starred || n.clip.is_pinned) leftOut++;
+          else next.set(n.clip.id, n.clip);
+        })(root);
+        mark(next, leftOut);
+      }
+
+      /** The clips on screen: not a card of which only an edge shows. */
+      function markVisible() {
+        const v = vp.worldBounds();
+        markIn(v, marked, ({ x, y, w, h }) =>
+          x + w / 2 > v.x0 && x + w / 2 < v.x1 && y + h / 2 > v.y0 && y + h / 2 < v.y1);
+      }
+
+      function onBox(box) {
+        if (box) {
+          if (!boxBase) boxBase = marked;
+          markIn(box, boxBase);
+        } else {
+          boxBase = null;
+        }
+        renderer.box = box;
+        invalidate();
       }
 
       // ── Input ──────────────────────────────────────────────────────────────────
@@ -3775,6 +3878,8 @@
         onChange: invalidate,
         pick: (wx, wy) => renderer.pick(root, wx, wy),
         onPick: select,
+        onToggle: toggleMark,
+        onBox,
         onHover: (node) => {
           const key = node ? node.key : null;
           if (key !== renderer.hoverKey) {
@@ -3800,6 +3905,7 @@
         refresh: refreshCounts,
         reveal,
         select,
+        markVisible,
         invalidate,
         fitAll,
         showToday,

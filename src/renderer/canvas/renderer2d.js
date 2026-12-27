@@ -43,6 +43,7 @@ const THEME = {
   time: "#b8c7d4",
   hover: "#e8f0f6",
   selected: "#ffcc55",
+  markedWash: "rgba(255,204,85,0.18)",
   now: "#39d98a",
   dayEmpty: "#0e1319",
   dayFuture: "#0c1015",
@@ -71,6 +72,8 @@ class Renderer2D {
     this.theme = THEME;
     this.dpr = 1;
     this.selectedKey = null;
+    this.marked = new Map(); // clips selected together, by id (index.js)
+    this.box = null;         // the selection box being drawn, in world units
     this.hoverKey = null;
     this.nowKey = null;
     this.todayKey = null;
@@ -113,6 +116,7 @@ class Renderer2D {
     ctx.textBaseline = "top";
 
     this.drawNode(tree);
+    if (this.box) this.drawBox(this.box);
 
     const level = levelInside(this.framedNode(tree, vp).depth);
     this.stats.level = level.id;
@@ -134,6 +138,17 @@ class Renderer2D {
     const sy = (n.y - this.vp.y) * s;
     if (n.clip) this.drawCard(n, sx, sy, sw, sh);
     else this.drawContainer(n, sx, sy, sw, sh);
+  }
+
+  drawBox(b) {
+    const ctx = this.ctx;
+    const s = this.vp.scale;
+    const rect = [(b.x0 - this.vp.x) * s, (b.y0 - this.vp.y) * s, (b.x1 - b.x0) * s, (b.y1 - b.y0) * s];
+    ctx.fillStyle = this.theme.markedWash;
+    ctx.fillRect(...rect);
+    ctx.strokeStyle = this.theme.selected;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(...rect);
   }
 
   // ── Containers: year / month / day / hour ──────────────────────────────────
@@ -361,13 +376,16 @@ class Renderer2D {
     const s = this.vp.scale;
     const cat = n.cat;
     this.stats.cards++;
+    const marked = this.marked.has(n.clip.id);
+    const selected = this.selectedKey === n.key;
+    const hovered = this.hoverKey === n.key;
 
     // Distance 1: a mosaic tile.
     if (sw < TEXTURE_MIN_PX || sh < TEXTURE_MIN_PX) {
-      ctx.fillStyle = n.block;
+      ctx.fillStyle = marked ? this.theme.selected : n.block;
       ctx.fillRect(sx, sy, sw, sh);
-      if (this.selectedKey === n.key || this.hoverKey === n.key) {
-        ctx.strokeStyle = this.selectedKey === n.key ? this.theme.selected : this.theme.hover;
+      if (selected || hovered) {
+        ctx.strokeStyle = selected ? this.theme.selected : this.theme.hover;
         ctx.lineWidth = 1.5;
         ctx.strokeRect(sx - 1, sy - 1, sw + 2, sh + 2);
       }
@@ -389,9 +407,11 @@ class Renderer2D {
 
     this.drawCardHeader(n, sx, sy, sw, hdrPx, padPx);
 
-    const selected = this.selectedKey === n.key;
-    const hovered = this.hoverKey === n.key;
-    if (selected) {
+    if (marked) {
+      ctx.fillStyle = this.theme.markedWash;
+      ctx.fillRect(sx, sy, sw, sh);
+    }
+    if (selected || marked) {
       ctx.strokeStyle = this.theme.selected;
       ctx.lineWidth = 2;
       ctx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);

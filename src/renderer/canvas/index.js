@@ -38,6 +38,9 @@ const PUMP_DELAY_MS = 40;
  * @param {HTMLElement} host      container element (sized by CSS)
  * @param {object}      opts
  * @param {function}    opts.onSelect     (clipOrNull, node) => void
+ * @param {function}    opts.onMarks      (clips, leftOut) => void -- the clips selected
+ *                                        together, and how many starred or pinned
+ *                                        ones were left out
  * @param {function}    opts.onHover      (nodeOrNull) => void
  * @param {function}    opts.onFrame      (stats) => void
  * @param {function}    opts.resolveImage (clip, size) => URLs to try, in order, for a
@@ -123,7 +126,7 @@ function mountTimeCanvas(host, opts) {
     sourceGen++;
     countsReady = false;
     unloadAll();
-    renderer.selectedKey = null;
+    select(null);
     if (!(await refreshCounts())) return;
     if (view === "today") showToday(false);
     else if (view === "fit") fitAll(false);
@@ -392,7 +395,67 @@ function mountTimeCanvas(host, opts) {
     renderer.selectedKey = clipNode ? clipNode.key : null;
     selectedClip = clipNode ? clipNode.clip : null;
     invalidate();
+    if (marked.size) mark(new Map());
     if (opts.onSelect) opts.onSelect(clipNode ? clipNode.clip : null, clipNode);
+  }
+
+  // ── Many clips at once ─────────────────────────────────────────────────────
+  // Kept by id, not by card: a card may be laid out again, or dropped with its
+  // day, while its clip is marked. One clip is open (select) or several are
+  // marked, never both.
+  let marked = new Map(); // clip id -> row
+  let boxBase = null;     // what was marked before the box being drawn
+
+  function mark(next, leftOut = 0) {
+    marked = renderer.marked = next;
+    invalidate();
+    if (opts.onMarks) opts.onMarks([...next.values()], leftOut);
+  }
+
+  /** Mark a clip, or take its mark away. A clip that is open joins in. */
+  function toggleMark(node) {
+    if (!node || !node.clip) return;
+    const next = new Map(marked);
+    if (selectedClip) { next.set(selectedClip.id, selectedClip); select(null); }
+    if (!next.delete(node.clip.id)) next.set(node.clip.id, node.clip);
+    mark(next);
+  }
+
+  /**
+   * Mark `base` and the clips of the cards in a world rect. Starred and pinned
+   * ones are left out, or sweeping up many would delete one unnoticed; a
+   * Ctrl+click still marks them.
+   */
+  function markIn(rect, base, wanted = () => true) {
+    if (selectedClip) select(null);
+    const next = new Map(base);
+    let leftOut = 0;
+    (function walk(n) {
+      if (!intersects(n, rect)) return;
+      if (!n.clip) { n.children.forEach(walk); return; }
+      if (next.has(n.clip.id) || !wanted(n)) return;
+      if (n.clip.is_starred || n.clip.is_pinned) leftOut++;
+      else next.set(n.clip.id, n.clip);
+    })(root);
+    mark(next, leftOut);
+  }
+
+  /** The clips on screen: not a card of which only an edge shows. */
+  function markVisible() {
+    const v = vp.worldBounds();
+    markIn(v, marked, ({ x, y, w, h }) =>
+      x + w / 2 > v.x0 && x + w / 2 < v.x1 && y + h / 2 > v.y0 && y + h / 2 < v.y1);
+  }
+
+  function onBox(box) {
+    if (box) {
+      if (!boxBase) boxBase = marked;
+      markIn(box, boxBase);
+    } else {
+      boxBase = null;
+    }
+    renderer.box = box;
+    invalidate();
   }
 
   // ── Input ──────────────────────────────────────────────────────────────────
@@ -400,6 +463,8 @@ function mountTimeCanvas(host, opts) {
     onChange: invalidate,
     pick: (wx, wy) => renderer.pick(root, wx, wy),
     onPick: select,
+    onToggle: toggleMark,
+    onBox,
     onHover: (node) => {
       const key = node ? node.key : null;
       if (key !== renderer.hoverKey) {
@@ -425,6 +490,7 @@ function mountTimeCanvas(host, opts) {
     refresh: refreshCounts,
     reveal,
     select,
+    markVisible,
     invalidate,
     fitAll,
     showToday,

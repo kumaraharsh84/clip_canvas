@@ -8,6 +8,7 @@
 //   wheel / pinch    smooth zoom toward the cursor
 //   drag             pan, with inertia when released while moving
 //   click            select a clip
+//   Shift+drag       draw a box: every clip in it   Ctrl+click   one more, or less
 //   double-click     fly into the box under the cursor
 //   right-click      fly back out one level
 //   F / Home         fit everything        + / -   zoom        arrows   pan
@@ -30,13 +31,14 @@ class Controls {
   /**
    * @param {HTMLCanvasElement} canvas
    * @param {Viewport} vp
-   * @param {object} hooks  { onChange, pick, onPick, onHover, onFit, onToday }
+   * @param {object} hooks  { onChange, pick, onPick, onToggle, onBox, onHover, onFit, onToday }
    */
   constructor(canvas, vp, hooks) {
     this.canvas = canvas;
     this.vp = vp;
     this.hooks = hooks;
     this.dragging = false;
+    this.boxFrom = null; // the first corner of a selection box being drawn
     this.moved = 0;
     this.last = { x: 0, y: 0 };
     this.lastT = 0;
@@ -67,6 +69,9 @@ class Controls {
     const r = this.canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
+
+  /** The world point under a point of the canvas. */
+  world(p) { return { x: this.vp.toWorldX(p.x), y: this.vp.toWorldY(p.y) }; }
 
   // ── Smooth zoom ────────────────────────────────────────────────────────────
   onWheel(e) {
@@ -117,8 +122,10 @@ class Controls {
     this.last = this.local(e);
     this.lastT = performance.now();
     this.vel = { x: 0, y: 0 };
+    // In world units, so that zooming while drawing the box does not move it.
+    this.boxFrom = e.shiftKey ? this.world(this.last) : null;
     this.canvas.setPointerCapture(e.pointerId);
-    this.canvas.style.cursor = "grabbing";
+    this.canvas.style.cursor = this.boxFrom ? "crosshair" : "grabbing";
   }
 
   onMove(e) {
@@ -135,6 +142,11 @@ class Controls {
     const dx = p.x - this.last.x;
     const dy = p.y - this.last.y;
     this.moved += Math.abs(dx) + Math.abs(dy);
+    if (this.boxFrom) {
+      this.last = p;
+      if (this.moved > 4) this.hooks.onBox(rectOf(this.boxFrom, this.world(p)));
+      return;
+    }
     // Smoothed px/ms, so one jittery sample at release does not fling you off.
     this.vel.x = this.vel.x * 0.6 + (dx / dt) * 0.4;
     this.vel.y = this.vel.y * 0.6 + (dy / dt) * 0.4;
@@ -151,12 +163,15 @@ class Controls {
     const p = this.local(e);
 
     if (this.moved > 4) {
+      if (this.boxFrom) { this.hooks.onBox(null); return; }
       // Only fling if the pointer was still moving when released.
       if (performance.now() - this.lastT < 80) this.startInertia();
       return;
     }
 
     const node = this.pickAt(p);
+    if (e.ctrlKey || e.shiftKey) { this.lastClick.t = 0; this.hooks.onToggle(node); return; }
+
     const now = Date.now();
     const dbl = now - this.lastClick.t < DBL_MS &&
                 Math.hypot(p.x - this.lastClick.x, p.y - this.lastClick.y) < 8;
@@ -314,6 +329,11 @@ class Controls {
     // What is under a still cursor changes when the canvas moves beneath it.
     if (this.lastPointer && !this.dragging) this.scheduleHover();
   }
+}
+
+/** The rect between two corners, whichever way it was drawn. */
+function rectOf(a, b) {
+  return { x0: Math.min(a.x, b.x), y0: Math.min(a.y, b.y), x1: Math.max(a.x, b.x), y1: Math.max(a.y, b.y) };
 }
 
 module.exports = { Controls };

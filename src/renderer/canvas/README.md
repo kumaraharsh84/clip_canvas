@@ -54,7 +54,7 @@ a time; past 40,000 loaded clips, days off screen are dropped. A day's `sig`
 went stale after `refresh()` — in practice, only today.
 
 ```js
-const tc = mountTimeCanvas(host, { onSelect, onHover, onFrame, resolveImage });
+const tc = mountTimeCanvas(host, { onSelect, onMarks, onHover, onFrame, resolveImage });
 await tc.setSource({ dayCounts: () => …, forDays: (days) => … }, { view: "today" });
 tc.refresh();          // after a capture or an edit
 await tc.reveal(clip); // load its day, fly to it, select it
@@ -122,6 +122,7 @@ as config; it shows as Other code.
 | scroll / pinch | smooth zoom toward the cursor |
 | drag | pan, with inertia |
 | click | select a clip |
+| Shift+drag · Ctrl+click | select many: a box, or one more |
 | double-click | fly into the box under the cursor |
 | right-click / Backspace | fly back out one level |
 | F / Home | fit everything |
