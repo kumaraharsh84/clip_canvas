@@ -360,27 +360,11 @@ function applyAutoStart(enabled) {
 }
 
 /**
- * The app icon (src/assets/icon.ico, built from logo.svg by `npm run icons`),
- * then icon.png, then a drawn placeholder. For the tray, which must always get
- * one -- the window starts hidden, so an app with no tray could not be opened
- * -- and for the windows, which in `npm start` would otherwise show Electron's.
+ * The app icon, built from logo.svg by `npm run icons`: for the tray, and for
+ * the windows, which in `npm start` would otherwise show Electron's.
  */
 function appIcon() {
-  const icoPath = path.join(__dirname, "..", "assets", "icon.ico");
-  if (fs.existsSync(icoPath)) return nativeImage.createFromPath(icoPath);
-
-  const pngPath = path.join(__dirname, "..", "assets", "icon.png");
-  if (fs.existsSync(pngPath)) return nativeImage.createFromPath(pngPath);
-
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
-    <rect width="32" height="32" rx="7" fill="#16222e"/>
-    <rect x="7" y="6" width="18" height="6" rx="2" fill="#6fa8dc"/>
-    <rect x="7" y="14" width="13" height="4" rx="1.5" fill="#7fd1b9"/>
-    <rect x="7" y="21" width="18" height="4" rx="1.5" fill="#b48ead"/>
-  </svg>`;
-  return nativeImage.createFromDataURL(
-    "data:image/svg+xml;base64," + Buffer.from(svg).toString("base64")
-  );
+  return nativeImage.createFromPath(path.join(__dirname, "..", "assets", "icon.ico"));
 }
 
 function showPanel() {

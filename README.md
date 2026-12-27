@@ -155,7 +155,7 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 | `npm run bundle` | rebuild the canvas bundle after editing `src/renderer/canvas/` |
 | `npm run demo` | serve the demo at <http://localhost:8790> |
 | `npm run screenshots` | retake the screenshots in `docs/` from the demo |
-| `npm run icons` | rebuild `src/assets/icon.ico` and `icon.png` from `logo.svg` |
+| `npm run icons` | rebuild `src/assets/icon.ico` from `logo.svg` |
 | `npm run gif` | re-record `docs/zoom.gif` from the demo |
 
 The renderer runs under context isolation, so it loads one prebuilt bundle
@@ -188,7 +188,7 @@ src/
     settings.html      the Settings window (+ settings.css, settings.js)
     canvas/            the Time Canvas engine -- see its README
     timecanvas.bundle.js   built from canvas/
-  assets/              logo.svg (+ logo-small.svg for 16-32 px) and the icons built from them
+  assets/              logo.svg (+ logo-small.svg for 16-32 px) and icon.ico built from them
 demo/                  the canvas on its own, with synthetic clips (loads the app's bundle)
 tools/                 build-icons.js (`npm run icons`), record-gif.js (`npm run gif`)
 test/                  checks -- see its README
