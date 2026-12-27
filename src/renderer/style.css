@@ -141,20 +141,39 @@ button.capture.error::before { background: var(--danger); }
   color: #5d7287;
 }
 
-/* ── Legend ────────────────────────────────────────────────────────────────── */
-#legend {
+/* ── Bottom left: the bar (what is selected, Undo) over the legend ─────────── */
+#corner {
   position: absolute;
   left: 10px;
   bottom: calc(var(--timeline-h) + 8px);
+  max-width: 55%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+
+#bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px 7px 12px;
+  background: #10151bf5;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  box-shadow: 0 8px 26px #0008;
+  pointer-events: auto;
+}
+
+#legend {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  max-width: 55%;
   padding: 5px 9px;
   background: #0e1319d9;
   border: 1px solid var(--edge);
   border-radius: 6px;
-  pointer-events: none;
   font: 11px var(--mono);
   color: var(--dim);
 }

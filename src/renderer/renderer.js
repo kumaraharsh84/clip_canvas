@@ -12,8 +12,9 @@
 // down to tc.refresh() or tc.setSource() -- never "reload everything".
 //
 // Navigation keys (F, T, +/-, arrows, Backspace) belong to the canvas
-// controls. This file handles app-level keys: "/" to search, Delete to move
-// the selected clip to Trash, Ctrl+, for Settings, Escape to close.
+// controls. This file handles app-level keys: "/" to search, Ctrl+A to select
+// what is on screen, Delete to move the selection to Trash, Ctrl+Z to bring it
+// back, Ctrl+, for Settings, Escape to close.
 // ─────────────────────────────────────────────────────────────────────────────
 
 (function () {
@@ -31,7 +32,7 @@
     capture: $("capture"), emptyTrash: $("empty-trash"), settings: $("settings"),
     status: $("status"),
     stage: $("time-container"), hud: $("hud"), details: $("details"),
-    results: $("results"), empty: $("empty"), legend: $("legend"), timeline: $("timeline"),
+    results: $("results"), empty: $("empty"), legend: $("legend"), bar: $("bar"), timeline: $("timeline"),
     infoPath: $("info-path"), infoTitle: $("info-title"),
     infoMeta: $("info-meta"), infoCats: $("info-cats"),
     dType: $("d-type"), dWhen: $("d-when"), dTitle: $("d-title"),
@@ -43,6 +44,9 @@
   let tc = null;
   let selected = null;
   let selectedNode = null;
+  let marks = [];       // several clips selected together; then `selected` is null
+  const undoable = [];  // the ids of each delete, newest last
+  let barTimer = null;
   let refreshTimer = null;
   let infoRaf = null;
   let hovered = null;
@@ -59,6 +63,7 @@
   async function init() {
     tc = mountTimeCanvas(el.stage, {
       onSelect,
+      onMarks,
       onFrame,
       onHover: (node) => { hovered = node; scheduleInfo(); },
       // Assets are served by the clip-asset:// handler registered in main.js,
@@ -129,7 +134,6 @@
   /** Filters, workspace or board changed: same place in time, different clips. */
   async function resource() {
     el.emptyTrash.hidden = el.filter.value !== "trash";
-    deselect();
     status("loading…");
     await tc.setSource(makeSource(), { view: "keep" });
   }
@@ -144,7 +148,7 @@
     renderLegend(root);
     scheduleInfo();
     const days = countDays(root);
-    status(`${root.count.toLocaleString()} ${root.count === 1 ? "clip" : "clips"} · ${days} ${days === 1 ? "day" : "days"}`);
+    status(`${clipsText(root.count)} · ${days} ${days === 1 ? "day" : "days"}`);
 
     el.empty.hidden = root.count > 0;
     if (!root.count) {
@@ -212,7 +216,7 @@
     } else {
       el.infoTitle.textContent = d.title;
       el.infoMeta.textContent = d.count
-        ? `${d.count.toLocaleString()} ${d.count === 1 ? "clip" : "clips"}` + (d.span ? `\n${d.span}` : "")
+        ? clipsText(d.count) + (d.span ? `\n${d.span}` : "")
         : "nothing copied";
       el.infoCats.replaceChildren(...d.categories.slice(0, 6).map((c) =>
         h("div", "row", swatch(c.color), c.label, h("span", "n", String(c.count)))));
@@ -294,16 +298,69 @@
     tc.select(null);
   }
 
+  function onMarks(clips, leftOut) {
+    marks = clips;
+    if (!clips.length) {
+      if (leftOut) showBar("Starred and pinned clips are left out. Ctrl+click selects one.", [], 5000);
+      else el.bar.hidden = true;
+      return;
+    }
+    showBar(`${clipsText(clips.length)} selected` + (leftOut ? ` · ${leftOut} starred or pinned left out` : ""), [
+      el.filter.value === "trash" ? ["Restore", restoreSelected] : ["Delete", deleteSelected, "danger"],
+      ["Clear", deselect],
+    ]);
+  }
+
+  /** The ids of the clips selected, if they are in Trash (or not). */
+  function selection(inTrash) {
+    return (selected ? [selected] : marks).filter((c) => !!c.deleted_at === inTrash).map((c) => c.id);
+  }
+
   /**
-   * Move the selected clip to Trash: the Delete button and the Delete key.
+   * Move the selection to Trash: the Delete buttons and the Delete key.
    * Deselects first, so a second press finds nothing to delete.
    */
   async function deleteSelected() {
-    if (!selected || selected.deleted_at) return;
-    const { id } = selected;
+    const ids = selection(false);
+    if (!ids.length) return;
+    undoable.push(ids);
     deselect();
-    await api.clips.remove([id]);
+    await api.clips.remove(ids);
     refreshSoon();
+    showBar(`${clipsText(ids.length)} moved to Trash`, [["Undo", undo]], 8000);
+  }
+
+  async function restore(ids) {
+    deselect();
+    await api.clips.restore(ids);
+    refreshSoon();
+    showBar(`${clipsText(ids.length)} restored`, [], 3000);
+  }
+
+  function restoreSelected() { restore(selection(true)); }
+
+  /** Bring back the last delete, then the one before it, and so on. */
+  function undo() {
+    const ids = undoable.pop();
+    if (ids) restore(ids);
+    else showBar("Nothing to undo", [], 3000);
+  }
+
+  function selectVisible() {
+    tc.markVisible();
+    if (el.bar.hidden) showBar("No clips to select here. Zoom in until you see them.", [], 4000);
+  }
+
+  /** What is selected or was just done, and what can be done about it. */
+  function showBar(text, actions, ms) {
+    clearTimeout(barTimer);
+    el.bar.replaceChildren(text, ...actions.map(([label, fn, cls]) => {
+      const b = h("button", cls, label);
+      b.addEventListener("click", fn);
+      return b;
+    }));
+    el.bar.hidden = false;
+    if (ms) barTimer = setTimeout(() => { el.bar.hidden = true; }, ms);
   }
 
   // ── Search ─────────────────────────────────────────────────────────────────
@@ -431,12 +488,7 @@
 
     el.dDelete.addEventListener("click", deleteSelected);
 
-    el.dRestore.addEventListener("click", async () => {
-      if (!selected) return;
-      await api.clips.restore([selected.id]);
-      deselect();
-      refreshSoon();
-    });
+    el.dRestore.addEventListener("click", restoreSelected);
 
     // A new capture lands on today. Only today's cell is refetched.
     api.on("clip:added", refreshSoon);
@@ -453,14 +505,20 @@
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
       if (e.key === "Escape") {
         if (!el.results.hidden) { closeResults(); return; }
-        if (!el.details.hidden) { deselect(); return; }
+        if (marks.length || !el.details.hidden) { deselect(); return; }
         if (!typing) api.window.hide();
         return;
       }
       if (!typing && e.key === "/") { e.preventDefault(); el.search.focus(); el.search.select(); }
       if (e.ctrlKey && e.key === ",") { e.preventDefault(); api.window.openSettings(); }
       const bare = !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
-      if (!typing && bare && e.key === "Delete" && selected) { e.preventDefault(); deleteSelected(); }
+      if (!typing && bare && e.key === "Delete") { e.preventDefault(); deleteSelected(); }
+      // Not in a text box, where these keys act on the text.
+      const inText = /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+      if (!inText && e.ctrlKey && !e.shiftKey && !e.altKey && !e.repeat) {
+        if (e.key === "a" || e.key === "A") { e.preventDefault(); selectVisible(); }
+        if (e.key === "z" || e.key === "Z") { e.preventDefault(); undo(); }
+      }
     });
   }
 
@@ -468,11 +526,12 @@
     const t = await api.clips.trashSummary();
     if (!t.count) { flash(el.emptyTrash, "Trash is empty"); return; }
     const ok = window.confirm(
-      `Permanently delete ${t.count.toLocaleString()} ${t.count === 1 ? "clip" : "clips"} ` +
+      `Permanently delete ${clipsText(t.count)} ` +
       `(${fmtBytes(t.bytes)}) from Trash?\n\nThis cannot be undone.`
     );
     if (!ok) return;
     await api.clips.emptyTrash();
+    undoable.length = 0;
     deselect();
     await tc.refresh();
   }
@@ -483,6 +542,10 @@
     return new Date(ts * 1000).toLocaleString(undefined, {
       day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit",
     });
+  }
+
+  function clipsText(n) {
+    return n.toLocaleString() + (n === 1 ? " clip" : " clips");
   }
 
   function assetUrl(rel) {

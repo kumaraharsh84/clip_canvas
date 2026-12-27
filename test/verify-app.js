@@ -535,6 +535,11 @@ app.whenReady().then(async () => {
       const isOpen = () => run(`!document.getElementById("details").hidden`);
       win.webContents.focus();
 
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Z", modifiers: ["control"] });
+      await new Promise((r) => setTimeout(r, 300));
+      const bar = await run(`document.getElementById("bar").textContent`);
+      ok("before any delete, Ctrl+Z says there is nothing to undo", bar === "Nothing to undo", bar);
+
       await run(REVEAL(added));
       await run(`(() => { const t = document.getElementById("d-title"); t.focus(); t.value = "a title"; t.setSelectionRange(0, 0); })()`);
       await press("Delete");
@@ -635,6 +640,152 @@ app.whenReady().then(async () => {
       await shot("copied-again");
       db.deleteClips([one.id]);
       win.webContents.send("clip:added", { id: one.id });
+      await run(`window.__tc.select(null)`);
+    }
+
+    // ── 3d. Many clips at once, with a real mouse and real keys ────────────
+    console.log("\n-- many clips at once --");
+    {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const ids = [];
+      for (let i = 0; i < 6; i++) {
+        ids.push(db.addClip({ type: "text", content: `verify-app: one of many, ${i} ${now.toISOString()}`, workspace_id: target.id }).id);
+      }
+      db.updateClip(ids[2], { is_starred: 1 });
+      const [a, b, starred, c] = ids;
+      const plain = ids.filter((id) => id !== starred);
+      const total = db.getDayCounts({ workspaceId: target.id }).reduce((s, r) => s + r.n, 0);
+      win.webContents.send("clip:added", { id: a });
+      await run(WAIT_COUNT(total));
+      const trashed = (list) => list.filter((id) => db.getClipById(id).deleted_at).length;
+      const seen = () => run(`({
+        marks: [...window.__tc.renderer.marked.keys()], open: window.__tc.renderer.selectedKey,
+        details: !document.getElementById("details").hidden,
+        bar: document.getElementById("bar").hidden ? "" : document.getElementById("bar").textContent,
+        text: String(getSelection()),
+      })`);
+      /** Frame this hour, and say where in the window each new card's middle is, and the hour's corners. */
+      const at = () => run(`(async () => {
+        const tc = window.__tc, vp = tc.viewport, found = {};
+        await tc.whenIdle();
+        const day = tc.dayNode(${now.getFullYear()}, ${now.getMonth() + 1}, ${now.getDate()});
+        const has = (h) => h.children.some((n) => n.clip.id === ${a});
+        const hour = day.children.find(has);
+        vp.fitTo({ x0: hour.x, y0: hour.y, x1: hour.x + hour.w, y1: hour.y + hour.h }, 90);
+        tc.invalidate();
+        await new Promise((r) => setTimeout(r, 300));
+        const box = document.querySelector("canvas.time-canvas-2d").getBoundingClientRect();
+        const px = (x, y) => ({ x: Math.round(box.left + (x - vp.x) * vp.scale), y: Math.round(box.top + (y - vp.y) * vp.scale) });
+        for (const n of hour.children) found[n.clip.id] = px(n.x + n.w / 2, n.y + n.h / 2);
+        return { cards: found, from: px(hour.x, hour.y), to: px(hour.x + hour.w, hour.y + hour.h),
+                 plain: hour.children.filter((n) => !n.clip.is_starred && !n.clip.is_pinned).map((n) => n.clip.id),
+                 scale: vp.scale, x: vp.x };
+      })()`);
+      const mouse = (type, p, modifiers = []) =>
+        win.webContents.sendInputEvent({ type, x: p.x, y: p.y, button: "left", clickCount: 1, modifiers });
+      const click = async (p, modifiers) => { mouse("mouseDown", p, modifiers); mouse("mouseUp", p, modifiers); await wait(400); };
+      const drag = async (from, to, modifiers = []) => {
+        const held = [...modifiers, "leftButtonDown"];
+        mouse("mouseMove", from, modifiers);
+        mouse("mouseDown", from, modifiers);
+        for (let i = 1; i <= 6; i++) {
+          mouse("mouseMove", { x: Math.round(from.x + (to.x - from.x) * i / 6), y: Math.round(from.y + (to.y - from.y) * i / 6) }, held);
+          await wait(30);
+          if (i === 5) await shot("select-box");
+        }
+        mouse("mouseUp", to, modifiers);
+        await wait(300);
+      };
+      const press = async (keyCode, modifiers = []) => {
+        win.webContents.sendInputEvent({ type: "keyDown", keyCode, modifiers });
+        win.webContents.sendInputEvent({ type: "keyUp", keyCode, modifiers });
+        await wait(700);
+      };
+      const same = (x, y) => [...x].sort().join() === [...y].sort().join();
+      win.webContents.focus();
+
+      let p = await at();
+      await click(p.cards[a]);
+      const one = await seen();
+      await click(p.cards[b], ["control"]);
+      const two = await seen();
+      ok("Ctrl+click adds to the clip that was open, and closes its details",
+         one.open === "c" + a && one.details && same(two.marks, [a, b]) && !two.details && /^2 clips selected/.test(two.bar), two.bar);
+      await click(p.cards[a], ["control"]);
+      ok("and takes one out again", same((await seen()).marks, [b]));
+      await press("Escape");
+      const none = await seen();
+      ok("Esc lets go of them", none.marks.length === 0 && none.bar === "", JSON.stringify(none));
+
+      // From below the hour up to its top left: drawn backwards, it is still a box.
+      await drag({ x: p.to.x + 12, y: p.to.y + 12 }, { x: p.from.x - 12, y: p.from.y - 12 }, ["shift"]);
+      const boxed = await seen();
+      ok("Shift+drag selects every clip in the box, but not a starred one",
+         same(boxed.marks, p.plain) && plain.every((id) => boxed.marks.includes(id)) && /starred or pinned left out/.test(boxed.bar), boxed.bar);
+      ok("the canvas stays where it was, and no text on the page is selected",
+         (await run("window.__tc.viewport.x")) === p.x && boxed.text === "", JSON.stringify(boxed.text));
+      await shot("selected-many");
+      const before = trashed(p.plain);
+      await press("Delete");
+      const gone = await seen();
+      ok("Delete moves them all to Trash, and offers them back",
+         before === 0 && trashed(p.plain) === p.plain.length && !db.getClipById(starred).deleted_at &&
+         gone.marks.length === 0 && /moved to Trash/.test(gone.bar) && /Undo/.test(gone.bar), gone.bar);
+      await shot("deleted-many");
+      await press("Z", ["control"]);
+      ok("Ctrl+Z brings them all back", trashed(p.plain) === 0 && /restored/.test((await seen()).bar), (await seen()).bar);
+      await run(WAIT_COUNT(total));
+
+      p = await at();
+      await click(p.cards[a]); await press("Delete");
+      await run("window.__tc.whenIdle()");
+      await run(`(async () => { const tc = window.__tc; await tc.reveal(${JSON.stringify({ id: c, year: now.getFullYear(), month: now.getMonth() + 1, day: now.getDate() })}); })()`);
+      await wait(700);
+      await press("Delete");
+      const both = trashed([a, c]);
+      await press("Z", ["control"]);
+      const last = [trashed([a]), trashed([c])].join();
+      await press("Z", ["control"]);
+      ok("two deletes are undone one at a time, the last one first", both === 2 && last === "1,0" && trashed([a, c]) === 0, `${both}, then ${last}`);
+      await run(WAIT_COUNT(total));
+
+      p = await at();
+      await press("A", ["control"]);
+      const all = await seen();
+      ok("Ctrl+A selects what is on screen, starred ones aside",
+         plain.every((id) => all.marks.includes(id)) && !all.marks.includes(starred) && all.text === "", all.bar);
+      await click(p.cards[starred], ["control"]);
+      ok("Ctrl+click still selects a starred one", (await seen()).marks.includes(starred));
+      await press("Escape");
+      await run(`(() => { const s = document.getElementById("search"); s.focus(); s.value = "words"; })()`);
+      await press("A", ["control"]);
+      const typed = await run(`(() => { const s = document.getElementById("search"); return s.selectionEnd - s.selectionStart; })()`);
+      ok("in the search box Ctrl+A is about its text", typed === 5 && (await seen()).marks.length === 0);
+      await run(`(() => { const s = document.getElementById("search"); s.value = ""; s.blur(); })()`);
+
+      await drag({ x: p.from.x + 40, y: p.to.y - 40 }, { x: p.from.x + 160, y: p.to.y - 100 });
+      ok("a plain drag still moves the canvas, and selects nothing",
+         (await run("window.__tc.viewport.x")) < p.x && (await seen()).marks.length === 0);
+
+      // In Trash, the same selection is restored.
+      const show = (filter) => run(`(async () => { const s = document.getElementById("filter"); s.value = "${filter}"; s.dispatchEvent(new Event("change")); s.blur();
+        await new Promise((r) => setTimeout(r, 400)); await window.__tc.whenIdle(); })()`);
+      db.deleteClips([a, b]);
+      await show("trash");
+      p = await at();
+      await click(p.cards[a], ["control"]);
+      await click(p.cards[b], ["control"]);
+      const inTrash = await seen();
+      await press("Delete");
+      ok("in Trash the bar offers Restore, and Delete does nothing", /Restore/.test(inTrash.bar) && !/Delete/.test(inTrash.bar) && same((await seen()).marks, [a, b]), inTrash.bar);
+      await run(`document.querySelector("#bar button").click()`);
+      await wait(500);
+      ok("Restore brings them back together", trashed([a, b]) === 0);
+      await show("active");
+
+      db.deleteClips(ids);
+      win.webContents.send("clip:added", { id: a });
+      await run(WAIT_COUNT(total - ids.length));
       await run(`window.__tc.select(null)`);
     }
 

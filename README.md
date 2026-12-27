@@ -79,7 +79,11 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 | scroll / pinch | zoom toward the cursor |
 | drag | pan, with inertia |
 | click | select a clip and open its details |
-| Delete | move the selected clip to Trash |
+| Shift+drag | draw a box to select every clip in it |
+| Ctrl+click | add a clip to the selection, or take it out |
+| Ctrl+A | select the clips on screen |
+| Delete | move what is selected to Trash |
+| Ctrl+Z | bring back the last delete, then the one before it |
 | double-click | fly into the box under the cursor |
 | right-click / Backspace | fly back out one level |
 | F / Home | fit everything |
@@ -87,7 +91,7 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 | + / − · arrows | zoom · pan |
 | / | search — results appear as you type; ↑ ↓ and Enter, or click, fly to a clip |
 | Ctrl+, | Settings |
-| Esc | close search or details, then hide the window |
+| Esc | close search, let go of the selection, then hide the window |
 
 - **Opens on today.** The current day is outlined in green. Scroll out for the
   month, the year, and every year you have.
@@ -100,6 +104,9 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
   Star, Pin, Archive and Delete. Delete moves a clip to Trash; in Trash,
   Restore brings it back and *Empty trash* deletes everything there for good,
   after telling you how many clips and how much space.
+- **Many clips at once** — a box or Ctrl+A leaves out starred and pinned clips,
+  so sweeping up a day cannot delete one unnoticed; Ctrl+click still selects
+  them. In Trash, the same selection is restored together.
 - **Settings** — change the shortcut (click the keys, press a new
   combination), pause capture, Start with Windows, see how much is stored,
   and open the storage folder or the log. Changes save as you make them.

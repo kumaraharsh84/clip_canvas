@@ -13,6 +13,10 @@ All notable changes to ClipCanvas. The format follows
 - `npm run verify:app` runs on a fresh clone, against synthetic clips.
 - An MIT license.
 - The Delete key moves the selected clip to Trash.
+- Many clips can be selected and deleted together: Shift+drag draws a box,
+  Ctrl+click adds one, Ctrl+A takes those on screen. Starred and pinned clips
+  are left out of a box and of Ctrl+A.
+- Ctrl+Z, or *Undo* in the bar that follows a delete, brings deleted clips back.
 
 ### Changed
 
