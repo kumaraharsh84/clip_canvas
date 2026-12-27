@@ -302,10 +302,10 @@
   }
 
   async function patchSelected(patch) {
-    if (!selected) return;
-    const updated = await api.clips.update(selected.id, patch);
-    Object.assign(selected, updated);
-    onSelect(selected, selectedNode);
+    const clip = selected;
+    if (!clip) return;
+    Object.assign(clip, await api.clips.update(clip.id, patch));
+    if (clip === selected) onSelect(clip, selectedNode); // another may be selected by now
     refreshSoon();
   }
 

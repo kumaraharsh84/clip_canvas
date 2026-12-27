@@ -47,6 +47,8 @@ All notable changes to ClipCanvas. The format follows
   shows while copies cannot be saved.
 - Searching for "clip" or "clipboard" finds the clips that say so, not every
   clip.
+- A title is saved on the clip it was typed for, even when another is selected
+  at that moment.
 - Opening a search result with Enter leaves the search box, so the keys act on
   the clip.
 - Uninstalling ClipCanvas removes its Start with Windows entry. An update

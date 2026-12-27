@@ -571,6 +571,30 @@ app.whenReady().then(async () => {
       await press("Delete");
       ok("it works on a clip opened from search with Enter", hit === "c" + added.id && trashed(), String(hit));
       await run(`(() => { const s = document.getElementById("search"); s.value = ""; })()`);
+
+      // A title typed, then another clip selected before the save has answered:
+      // the title belongs to the first.
+      db.restoreClips([added.id]);
+      win.webContents.send("clip:added", { id: added.id });
+      await run(WAIT_COUNT(o.total + 1));
+      await run(REVEAL(added));
+      const kept = await run(`(async () => {
+        const tc = window.__tc, t = document.getElementById("d-title");
+        let other = null;
+        (function walk(n) { if (n.clip) { if (n.key !== "c${added.id}") other = n; } else n.children.forEach(walk); })(tc.getTree());
+        const id = other.clip.id;
+        t.value = "typed for the first";
+        t.dispatchEvent(new Event("change"));
+        tc.select(other);
+        await new Promise((r) => setTimeout(r, 600));
+        return other.clip.id === id && t.value !== "typed for the first";
+      })()`);
+      ok("a title goes to its own clip when another is selected meanwhile",
+         kept && db.getClipById(added.id).title === "typed for the first");
+      await run(`window.__tc.select(null)`);
+      db.deleteClips([added.id]);
+      win.webContents.send("clip:added", { id: added.id });
+      await run(WAIT_COUNT(o.total));
     }
 
     // ── 3c. The same text copied again that day ───────────────────────────
