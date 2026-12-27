@@ -371,6 +371,8 @@ async function run() {
     const older = db.searchClips({ query: "plain", workspaceId: ws });
     ok("when the newest matches are in Trash, older ones are found instead",
        older.length === 200 && older.every((c) => c.id < floor), `${older.length} results`);
+    ok("a word that is only the name of where clips come from finds nothing",
+       db.searchClips({ query: "clipboard", workspaceId: ws }).length === 0);
     ok("a malformed query is answered, not thrown", Array.isArray(db.searchClips({ query: '"', workspaceId: ws })));
     db.close();
   }

@@ -735,14 +735,12 @@ function copyTimes(json) {
 /**
  * Turn user input into a safe fts5 query. Bare punctuation is a syntax error in
  * MATCH, so each word is quoted and the last one gets a prefix `*` so search
- * feels live as you type.
+ * feels live as you type. The `source` column is left out: it says "clipboard"
+ * on every clip, so searching for "clip" would match all of them.
  */
 function ftsQuery(raw) {
-  const words = raw.split(/\s+/).filter(Boolean).map((w) => w.replace(/"/g, ""));
-  if (!words.length) return '""';
-  return words
-    .map((w, i) => (i === words.length - 1 ? `"${w}"*` : `"${w}"`))
-    .join(" AND ");
+  const words = raw.split(/\s+/).map((w) => `"${w.replace(/"/g, "")}"`);
+  return `{title content tags} : (${words.join(" AND ")}*)`;
 }
 
 function autoTags(clip) {

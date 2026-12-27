@@ -45,6 +45,8 @@ All notable changes to ClipCanvas. The format follows
   copied again after its clip was deleted.
 - A copy that could not be saved is tried again, not lost, and *Capture error*
   shows while copies cannot be saved.
+- Searching for "clip" or "clipboard" finds the clips that say so, not every
+  clip.
 - Opening a search result with Enter leaves the search box, so the keys act on
   the clip.
 - Uninstalling ClipCanvas removes its Start with Windows entry. An update
