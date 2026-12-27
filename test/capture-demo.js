@@ -119,12 +119,7 @@ app.whenReady().then(async () => {
     webPreferences: { offscreen: true, backgroundThrottling: false },
   });
   const errors = [];
-  // Errors only. Electron 35+ puts level and message on the event.
-  win.webContents.on("console-message", (e, ...old) => {
-    const level = e.level !== undefined ? e.level : old[0];
-    const message = e.message !== undefined ? e.message : old[1];
-    if (level === "error" || level === 3) errors.push(message);
-  });
+  win.webContents.on("console-message", (e) => { if (e.level === "error") errors.push(e.message); });
 
   await win.loadFile(path.join(__dirname, "..", "demo", "index.html"));
   const run = async (js) => {

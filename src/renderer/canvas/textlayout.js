@@ -85,22 +85,21 @@ function walkSegment(text, start, end, cols, out) {
 
 /** Run the scanner across every hard line of `text`. */
 function walkText(text, cols, out) {
-  const src = text || "";
-  if (src.length === 0) {
+  if (text.length === 0) {
     if (out) out.push("");
     return 1;
   }
 
   let lines = 0;
   let i = 0;
-  const n = src.length;
+  const n = text.length;
 
   for (;;) {
-    let nl = src.indexOf("\n", i);
+    let nl = text.indexOf("\n", i);
     const isLast = nl === -1;
     if (isLast) nl = n;
 
-    lines += walkSegment(src, i, nl, cols, out);
+    lines += walkSegment(text, i, nl, cols, out);
 
     if (isLast) break;
     i = nl + 1;
@@ -131,7 +130,7 @@ function wrapLines(clipId, text, cols) {
 
   const out = [];
   walkText(text, cols, out);
-  wrapCache.set(key, out, (text || "").length + 64);
+  wrapCache.set(key, out, text.length + 64);
   return out;
 }
 
@@ -157,9 +156,6 @@ function wrapLines(clipId, text, cols) {
 const TARGET_COL_CHARS = 72; // comfortable measure for a single column
 const MIN_COL_CHARS = 20;    // below this, prefer fewer columns
 
-/**
- * @returns {{columns, colChars, totalLines, linesPerColumn, neededHeight}}
- */
 // Column shape limits. Without them, a card the strip layout made very wide
 // and very short -- the last strip of a container often is -- pours its text
 // into hundreds of one-line columns: complete, and unreadable (1,929 columns
@@ -169,6 +165,7 @@ const MIN_COL_CHARS = 20;    // below this, prefer fewer columns
 const MIN_LINES_PER_COL = 12;
 const MAX_COL_CHARS = 120;
 
+/** @returns {{columns, colChars, totalLines, linesPerColumn, neededHeight}} */
 function cardFlow(text, innerWidth, charW, lineH, colGap) {
   const shape = (wanted) => {
     let k = Math.max(1, wanted);
@@ -232,36 +229,28 @@ function longestLine(text) {
 // Nothing is truncated -- it is all there, it is just small until you zoom --
 // and box size is free to be chosen for the look of the mosaic.
 
+const MIN_SCALE = 0.0005;
+
 /**
  * @returns {{scale, fits, columns, colChars, totalLines, linesPerColumn, neededHeight}}
  *          geometry in the same units as innerW/innerH, at font scale `scale`
  */
-function fitCard(text, innerW, innerH, charW, lineH, colGap, minScale = 0.0005) {
-  const src = text || "";
-  const flowAt = (s) => cardFlow(src, innerW, charW * s, lineH * s, colGap * s);
+function fitCard(text, innerW, innerH, charW, lineH, colGap) {
+  const flowAt = (s) => cardFlow(text, innerW, charW * s, lineH * s, colGap * s);
   const fitsAt = (s) => flowAt(s).neededHeight <= innerH * (1 + 1e-9);
 
-  if (!(innerW > 0) || !(innerH > 0)) {
-    return { scale: minScale, fits: false, ...flowAt(minScale) };
-  }
   // Fitting is not enough on its own: a short clip in a tall, thin card fits at
   // full size wrapped every 4 characters. Cap the scale so a line holds at
   // least MIN_COL_CHARS characters (or the whole longest line, if shorter).
-  const minChars = Math.min(MIN_COL_CHARS, longestLine(src));
-  const sCap = Math.min(1, Math.max(minScale, innerW / (minChars * charW)));
-
-  if (sCap >= 1 && fitsAt(1)) return { scale: 1, fits: true, ...flowAt(1) };
-  if (fitsAt(sCap)) {
-    if (sCap >= 1) return { scale: 1, fits: true, ...flowAt(1) };
-    // largest fitting scale is at or above the cap -> the cap wins
-    return { scale: sCap, fits: true, ...flowAt(sCap) };
-  }
+  const minChars = Math.min(MIN_COL_CHARS, longestLine(text));
+  const sCap = Math.min(1, Math.max(MIN_SCALE, innerW / (minChars * charW)));
+  if (fitsAt(sCap)) return { scale: sCap, fits: true, ...flowAt(sCap) };
 
   // Area says the text needs about len * charW * lineH * s^2. Start there and
   // bracket, because ragged line ends and hard newlines make the real answer
   // somewhat smaller -- then bisect in log space to within 2%.
-  const need = Math.max(1, src.length) * charW * lineH;
-  let s = Math.min(sCap, Math.max(minScale, Math.sqrt((innerW * innerH) / need)));
+  const need = Math.max(1, text.length) * charW * lineH;
+  let s = Math.min(sCap, Math.max(MIN_SCALE, Math.sqrt((innerW * innerH) / need)));
   let lo;
   let hi;
 
@@ -271,9 +260,9 @@ function fitCard(text, innerW, innerH, charW, lineH, colGap, minScale = 0.0005) 
     while (hi < sCap && fitsAt(hi)) { lo = hi; hi = Math.min(sCap, hi * 1.5); }
   } else {
     hi = s;
-    lo = Math.max(minScale, s / 1.5);
-    while (lo > minScale && !fitsAt(lo)) { hi = lo; lo = Math.max(minScale, lo / 1.5); }
-    if (!fitsAt(lo)) return { scale: minScale, fits: false, ...flowAt(minScale) };
+    lo = Math.max(MIN_SCALE, s / 1.5);
+    while (lo > MIN_SCALE && !fitsAt(lo)) { hi = lo; lo = Math.max(MIN_SCALE, lo / 1.5); }
+    if (!fitsAt(lo)) return { scale: MIN_SCALE, fits: false, ...flowAt(MIN_SCALE) };
   }
 
   for (let k = 0; k < 24 && hi / lo > 1.02; k++) {

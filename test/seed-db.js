@@ -59,19 +59,19 @@ function picture(nativeImage, width, height, seed) {
  * @param {object}       o
  * @param {object}       o.nativeImage  Electron's nativeImage
  * @param {number}       [o.clips]
- * @returns {{clips: number, images: number, workspaceId: number}}
+ * @returns {{clips: number, images: number}}
  */
 function seedDatabase(db, storageDir, { nativeImage, clips = 600 } = {}) {
   const workspaceId = db.listWorkspaces()[0].id;
   const at = db.db.prepare(
-    "UPDATE clips SET created_at = ?, updated_at = ?, year = ?, month = ?, day = ?, weekday = ?, hour = ? WHERE id = ?"
+    "UPDATE clips SET created_at = ?, updated_at = ?, year = ?, month = ?, day = ?, hour = ? WHERE id = ?"
   );
   const now = Date.now();
   let images = 0;
 
   db.db.transaction(() => {
     for (const m of mockClips(clips)) {
-      let when = new Date(m.created_at);
+      let when = new Date(m.created_at * 1000);
       // The generator's hours run to 10 PM; nothing can be copied in the future.
       if (when.getTime() > now) when = new Date(now - (60 + (m.id % 3000)) * 1000);
 
@@ -85,21 +85,20 @@ function seedDatabase(db, storageDir, { nativeImage, clips = 600 } = {}) {
         fs.mkdirSync(path.dirname(path.join(storageDir, rel)), { recursive: true });
         fs.writeFileSync(path.join(storageDir, rel), png);
         row = db.addClip({
-          type: "image", content: null, workspace_id: workspaceId, source: "clipboard",
-          storage_mode: "local", asset_path: rel, mime_type: "image/png",
+          type: "image", content: null, workspace_id: workspaceId, asset_path: rel,
           asset_hash: crypto.createHash("sha1").update(png).digest("hex"),
           file_size_bytes: png.length, title: `Image ${w}x${h}`,
         });
         images++;
       } else {
-        row = db.addClip({ type: m.type, content: m.content, workspace_id: workspaceId, source: "clipboard" });
+        row = db.addClip({ type: m.type, content: m.content, workspace_id: workspaceId });
       }
       const s = Math.floor(when.getTime() / 1000);
-      at.run(s, s, when.getFullYear(), when.getMonth() + 1, when.getDate(), when.getDay(), when.getHours(), row.id);
+      at.run(s, s, when.getFullYear(), when.getMonth() + 1, when.getDate(), when.getHours(), row.id);
     }
   })();
 
-  return { clips, images, workspaceId };
+  return { clips, images };
 }
 
 module.exports = { seedDatabase };

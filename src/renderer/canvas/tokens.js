@@ -53,9 +53,6 @@ const KEYWORDS = {
   code: words(JS_KW + " " + PY_KW + " " + C_KW),
 };
 
-// Languages whose SQL-style keywords are case-insensitive.
-const CASE_INSENSITIVE = new Set(["sql"]);
-
 const isWord = (c) =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
   c === 95 || c === 36 || c >= 128;
@@ -101,7 +98,7 @@ function tokenizeLine(line, lang) {
 
   const prose = lang === "prose" || lang === "none";
   const kw = KEYWORDS[lang];
-  const lower = CASE_INSENSITIVE.has(lang);
+  const lower = lang === "sql"; // its keywords are case-insensitive
   let i = 0;
 
   while (i < n) {

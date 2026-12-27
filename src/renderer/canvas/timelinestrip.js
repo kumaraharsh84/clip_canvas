@@ -12,10 +12,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { mix, rgbCss, BG } = require("./classify");
+const { MONTH_SHORT } = require("./layout");
 
-const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                     "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WHITE = [255, 255, 255];
 
 function mountTimelineStrip(host, tc) {
@@ -33,7 +31,7 @@ function mountTimelineStrip(host, tc) {
   host.appendChild(tip);
 
   const ctx = canvas.getContext("2d");
-  let days = [];
+  let days = []; // { node, bar, lit }: a calendar day and its two bar colours
   let maxCount = 1;
   let W = 0;
   let H = 0;
@@ -41,43 +39,19 @@ function mountTimelineStrip(host, tc) {
   let hoverIdx = -1;
   let lastSig = "";
 
-  const dayKey = (d) => d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
+  const isToday = (node) => node.key === tc.renderer.todayKey;
 
   function rebuild() {
-    days = [];
-    const tree = tc.getTree();
-    const found = [];
-    if (tree) {
-      for (const y of tree.children) {
-        for (const m of y.children) {
-          for (const d of m.children) {
-            if (!d.count) continue;
-            const t = d.time;
-            found.push({ date: new Date(t.year, t.month - 1, t.day), node: d });
-          }
-        }
-      }
-    }
-
-    if (found.length) {
-      found.sort((a, b) => a.date - b.date);
-      const byDay = new Map(found.map((f) => [dayKey(f.date), f.node]));
-      const today = new Date();
-      const lastFound = found[found.length - 1].date;
-      const last = lastFound > today ? lastFound : new Date(today.getFullYear(), today.getMonth(), today.getDate());
-      // setDate steps calendar days, so this is DST-safe.
-      for (let d = new Date(found[0].date); d <= last; d.setDate(d.getDate() + 1)) {
-        const node = byDay.get(dayKey(d)) || null;
-        let bar = null;
-        let lit = null;
-        if (node) {
-          bar = rgbCss(mix(node.avgRgb, BG, 0.1));
-          lit = rgbCss(mix(node.avgRgb, WHITE, 0.35));
-        }
-        days.push({ date: new Date(d), node, count: node ? node.count : 0, bar, lit });
-      }
-    }
-    maxCount = days.reduce((m, d) => Math.max(m, d.count), 1);
+    // Every day of the calendar, in order.
+    const all = [...tc.getTree().dayIndex.values()];
+    const first = all.findIndex((d) => d.count);
+    const last = all.findLastIndex((d) => d.count || isToday(d));
+    days = first < 0 ? [] : all.slice(first, last + 1).map((node) => ({
+      node,
+      bar: rgbCss(mix(node.avgRgb, BG, 0.1)),
+      lit: rgbCss(mix(node.avgRgb, WHITE, 0.35)),
+    }));
+    maxCount = days.reduce((m, d) => Math.max(m, d.node.count), 1);
     draw(true);
   }
 
@@ -121,7 +95,7 @@ function mountTimelineStrip(host, tc) {
     for (let i = 0; i < n; i++) {
       const d = days[i];
       const x = i * bw;
-      if (!d.node) {
+      if (!d.node.count) {
         ctx.fillStyle = "#18202a";
         ctx.fillRect(x, base - 1, Math.max(0.5, bw - 0.5), 1);
         continue;
@@ -134,7 +108,7 @@ function mountTimelineStrip(host, tc) {
         vLast = i;
       }
       // sqrt, so a one-clip day is still a visible bar next to a 100-clip day.
-      const h = Math.max(2, (Math.sqrt(d.count) / sqrtMax) * span);
+      const h = Math.max(2, (Math.sqrt(nd.count) / sqrtMax) * span);
       const inset = Math.min(1, bw * 0.15);
       ctx.fillStyle = visible ? d.lit : d.bar;
       ctx.fillRect(x + inset, base - h, Math.max(0.8, bw - inset * 2), h);
@@ -156,21 +130,20 @@ function mountTimelineStrip(host, tc) {
     ctx.textBaseline = "top";
     let lastLabelX = -1e9;
     for (let i = 0; i < n; i++) {
-      const d = days[i].date;
-      if (i !== 0 && d.getDate() !== 1) continue;
+      const { year, month, day } = days[i].node.time;
+      if (i !== 0 && day !== 1) continue;
       const x = Math.round(i * bw) + 0.5;
       ctx.fillStyle = "#2a3947";
       ctx.fillRect(x, 0, 1, base + 3);
       if (x - lastLabelX > 72) {
         ctx.fillStyle = "#7d93a6";
-        ctx.fillText(MONTH_SHORT[d.getMonth()] + " " + d.getFullYear(), x + 3, base + 3);
+        ctx.fillText(MONTH_SHORT[month - 1] + " " + year, x + 3, base + 3);
         lastLabelX = x;
       }
     }
 
     // Today.
-    const today = new Date();
-    const ti = days.findIndex((d) => dayKey(d.date) === dayKey(today));
+    const ti = days.findIndex((d) => isToday(d.node));
     if (ti >= 0) {
       ctx.fillStyle = "#39d98a";
       ctx.fillRect(ti * bw + bw / 2 - 1, 0, 2, base);
@@ -193,8 +166,8 @@ function mountTimelineStrip(host, tc) {
   /** Nearest day that actually has clips, searching outward. */
   function nearestWithClips(i) {
     for (let k = 0; k < days.length; k++) {
-      if (days[i - k] && days[i - k].node) return i - k;
-      if (days[i + k] && days[i + k].node) return i + k;
+      if (days[i - k] && days[i - k].node.count) return i - k;
+      if (days[i + k] && days[i + k].node.count) return i + k;
     }
     return -1;
   }
@@ -203,10 +176,9 @@ function mountTimelineStrip(host, tc) {
     const i = idxAt(e);
     if (i !== hoverIdx) { hoverIdx = i; draw(true); }
     if (i < 0) { tip.hidden = true; return; }
-    const d = days[i];
-    tip.textContent = WEEKDAY[d.date.getDay()] + " " + d.date.getDate() + " " +
-      MONTH_SHORT[d.date.getMonth()] + " " + d.date.getFullYear() + "  ·  " +
-      (d.count ? d.count + (d.count === 1 ? " clip" : " clips") : "nothing copied");
+    const { label, time, count } = days[i].node;
+    tip.textContent = label + " " + MONTH_SHORT[time.month - 1] + " " + time.year + "  ·  " +
+      (count ? count + (count === 1 ? " clip" : " clips") : "nothing copied");
     tip.hidden = false;
     const r = host.getBoundingClientRect();
     const x = e.clientX - r.left;
@@ -229,24 +201,10 @@ function mountTimelineStrip(host, tc) {
   canvas.addEventListener("mouseleave", onLeave);
   canvas.addEventListener("click", onClick);
 
-  const ro = new ResizeObserver(() => draw(true));
-  ro.observe(host);
-  const offFrame = tc.onFrame(() => draw(false));
-  const offData = tc.onData(() => rebuild());
+  new ResizeObserver(() => draw(true)).observe(host);
+  tc.onFrame(() => draw(false));
+  tc.onData(rebuild);
   rebuild();
-
-  return {
-    destroy() {
-      ro.disconnect();
-      offFrame();
-      offData();
-      canvas.removeEventListener("mousemove", onMove);
-      canvas.removeEventListener("mouseleave", onLeave);
-      canvas.removeEventListener("click", onClick);
-      canvas.remove();
-      tip.remove();
-    },
-  };
 }
 
 module.exports = { mountTimelineStrip };

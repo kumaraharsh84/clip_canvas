@@ -9,20 +9,17 @@
 // you see INSIDE it -- framing a month means you are looking at days.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const LEVEL = {
-  YEARS:  { id: "years",  label: "500%" },
-  MONTHS: { id: "months", label: "400%" },
-  DAYS:   { id: "days",   label: "300%" },
-  HOURS:  { id: "hours",  label: "200%" },
-  CLIPS:  { id: "clips",  label: "100%" },
-};
+const LEVELS = [
+  { id: "years",  label: "500%" },
+  { id: "months", label: "400%" },
+  { id: "days",   label: "300%" },
+  { id: "hours",  label: "200%" },
+  { id: "clips",  label: "100%" },
+];
 
-const BY_DEPTH = [LEVEL.YEARS, LEVEL.MONTHS, LEVEL.DAYS, LEVEL.HOURS, LEVEL.CLIPS];
-
-/** Level shown when a node of `depth` is framed + 1, i.e. what you see in it. */
-function levelForDepth(depth) {
-  if (depth <= 0) return LEVEL.YEARS;
-  return BY_DEPTH[Math.min(BY_DEPTH.length - 1, depth)];
+/** The level seen inside a framed box: a year (depth 0) shows months. */
+function levelInside(depth) {
+  return LEVELS[Math.min(LEVELS.length - 1, depth + 1)];
 }
 
 /**
@@ -35,4 +32,4 @@ function thumbBudget(rect, scale) {
   return Math.min(1024, p2);
 }
 
-module.exports = { levelForDepth, thumbBudget };
+module.exports = { levelInside, thumbBudget };

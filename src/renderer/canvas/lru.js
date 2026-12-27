@@ -6,7 +6,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 
 class LRU {
-  constructor({ maxCost = 1_000_000, onEvict = null } = {}) {
+  constructor({ maxCost, onEvict = null }) {
     this.maxCost = maxCost;
     this.onEvict = onEvict;
     this.map = new Map(); // Map preserves insertion order = recency order here
@@ -22,16 +22,11 @@ class LRU {
     return e.value;
   }
 
-  set(key, value, cost = 1) {
+  set(key, value, cost) {
     const prev = this.map.get(key);
     if (prev !== undefined) { this.cost -= prev.cost; this.map.delete(key); }
     this.map.set(key, { value, cost });
     this.cost += cost;
-    this.trim();
-    return value;
-  }
-
-  trim() {
     // Map iteration starts at the least-recently-used entry.
     while (this.cost > this.maxCost && this.map.size > 1) {
       const oldest = this.map.keys().next().value;
@@ -42,14 +37,8 @@ class LRU {
     }
   }
 
-  clear() {
-    if (this.onEvict) for (const [k, e] of this.map) this.onEvict(k, e.value);
-    this.map.clear();
-    this.cost = 0;
-  }
-
   stats() {
-    return { entries: this.map.size, cost: this.cost, maxCost: this.maxCost };
+    return { entries: this.map.size, cost: this.cost };
   }
 }
 

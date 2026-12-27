@@ -10,8 +10,6 @@
 const { CATEGORIES } = require("./classify");
 const { toDate, clockLabel, MONTH_SHORT, CARD_FONT_PX, READABLE_PX } = require("./layout");
 
-const KIND = ["all", "year", "month", "day", "hour", "clip"];
-
 /** Breadcrumb from the year down to this node. */
 function pathOf(n) {
   const parts = [];
@@ -40,25 +38,20 @@ function spanText(tsMin, tsMax) {
 }
 
 function describeNode(n) {
-  if (!n) return null;
   const path = pathOf(n);
 
   if (n.clip) {
     const c = n.clip;
     const text = c.content || "";
-    const when = toDate(c.created_at);
     return {
       kind: "clip",
-      id: c.id,
-      type: c.type,
       path,
-      title: n.headerText,
+      title: n.label,
       category: n.cat.label,
       color: n.cat.ink,
-      time: n.timeLabel,
       // Every time it was copied that day, oldest first; empty for once.
-      copies: n.copiesLabel ? c.copy_times.map(clockLabel) : [],
-      when: when.toLocaleString(undefined, {
+      copies: n.copiesLabel ? c.copy_times.map((s) => clockLabel(toDate(s))) : [],
+      when: toDate(c.created_at).toLocaleString(undefined, {
         weekday: "short", day: "numeric", month: "short", year: "numeric",
         hour: "numeric", minute: "2-digit", second: "2-digit",
       }),
@@ -71,20 +64,16 @@ function describeNode(n) {
     };
   }
 
-  const categories = Object.entries(n.cats || {})
-    .map(([id, count]) => {
-      const cat = CATEGORIES[id] || CATEGORIES.code;
-      return { id, label: cat.label, color: cat.ink, count };
-    })
+  const categories = Object.entries(n.cats)
+    .map(([id, count]) => ({ label: CATEGORIES[id].label, color: CATEGORIES[id].ink, count }))
     .sort((a, b) => b.count - a.count);
 
   return {
-    kind: KIND[n.depth + 1] || "group",
+    kind: "box",
     path,
-    title: n.labelLong || n.label,
+    title: n.labelLong,
     count: n.count,
     span: spanText(n.tsMin, n.tsMax),
-    children: n.children.length,
     categories,
   };
 }

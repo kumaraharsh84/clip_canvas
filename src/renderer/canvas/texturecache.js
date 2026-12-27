@@ -15,15 +15,13 @@
 
 const { LRU } = require("./lru");
 
-const HAS_OFFSCREEN = typeof OffscreenCanvas !== "undefined";
-
 const BUDGET_BYTES = 80 * 1024 * 1024;
 
 class TextureCache {
   constructor() {
     this.cache = new LRU({
       maxCost: BUDGET_BYTES,
-      onEvict: (_k, v) => { if (v && typeof v.close === "function") v.close(); },
+      onEvict: (_k, bmp) => bmp.close(),
     });
     this.sizes = new Map(); // key -> Set of sizes painted, to find a stand-in
     this.made = 0;
@@ -52,20 +50,9 @@ class TextureCache {
 
   /** Paint and cache a texture. `paint(ctx, w, h)` draws into a blank canvas. */
   make(key, size, w, h, paint) {
-    let surface;
-    if (HAS_OFFSCREEN) {
-      surface = new OffscreenCanvas(w, h);
-    } else {
-      surface = document.createElement("canvas");
-      surface.width = w;
-      surface.height = h;
-    }
+    const surface = new OffscreenCanvas(w, h);
     paint(surface.getContext("2d"), w, h);
-
-    // An ImageBitmap is the fastest thing to drawImage; fall back to the canvas.
-    const bmp = HAS_OFFSCREEN && surface.transferToImageBitmap
-      ? surface.transferToImageBitmap()
-      : surface;
+    const bmp = surface.transferToImageBitmap(); // the fastest thing to drawImage
 
     this.cache.set(key + "@" + size, bmp, w * h * 4);
     let set = this.sizes.get(key);
@@ -73,11 +60,6 @@ class TextureCache {
     set.add(size);
     this.made++;
     return bmp;
-  }
-
-  clear() {
-    this.cache.clear();
-    this.sizes.clear();
   }
 
   stats() {

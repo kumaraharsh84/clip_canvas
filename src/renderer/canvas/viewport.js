@@ -19,13 +19,13 @@ const MIN_SCALE = 1e-5;
 const MAX_SCALE = 8;
 
 class Viewport {
-  constructor({ width = 0, height = 0, scale = 1 } = {}) {
+  constructor() {
     // Top-left of the viewport in WORLD coordinates.
     this.x = 0;
     this.y = 0;
-    this.scale = scale;
-    this.width = width;   // CSS px
-    this.height = height; // CSS px
+    this.scale = 1;
+    this.width = 0;  // CSS px
+    this.height = 0; // CSS px
     // Per-canvas limits. The ceiling is raised to whatever zoom makes the
     // smallest text of any loaded day readable (layout.fillDay -> maxZoom), so
     // every clip can actually be read, not merely be present.
@@ -78,17 +78,14 @@ class Viewport {
   zoomAt(sx, sy, factor) {
     const wx = this.toWorldX(sx);
     const wy = this.toWorldY(sy);
-    const next = clamp(this.scale * factor, this.minScale, this.maxScale);
-    if (next === this.scale) return false;
-    this.scale = next;
+    this.scale = clamp(this.scale * factor, this.minScale, this.maxScale);
     // Re-pin: world point (wx, wy) must land back on (sx, sy).
     this.x = wx - sx / this.scale;
     this.y = wy - sy / this.scale;
-    return true;
   }
 
   /** Centre the viewport on a world rect and scale it to fit, with padding. */
-  fitTo(rect, padding = 40) {
+  fitTo(rect, padding) {
     const w = Math.max(1, rect.x1 - rect.x0);
     const h = Math.max(1, rect.y1 - rect.y0);
     const sx = (this.width - padding * 2) / w;
@@ -105,4 +102,4 @@ class Viewport {
 
 function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-module.exports = { Viewport, clamp };
+module.exports = { Viewport, MAX_SCALE, clamp };

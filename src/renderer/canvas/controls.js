@@ -30,9 +30,9 @@ class Controls {
   /**
    * @param {HTMLCanvasElement} canvas
    * @param {Viewport} vp
-   * @param {object} hooks  { onChange, getTree, pick, onPick, onHover, onFit, onToday }
+   * @param {object} hooks  { onChange, pick, onPick, onHover, onFit, onToday }
    */
-  constructor(canvas, vp, hooks = {}) {
+  constructor(canvas, vp, hooks) {
     this.canvas = canvas;
     this.vp = vp;
     this.hooks = hooks;
@@ -54,41 +54,19 @@ class Controls {
 
   bind() {
     const c = this.canvas;
-    this._wheel = (e) => this.onWheel(e);
-    this._down = (e) => this.onDown(e);
-    this._move = (e) => this.onMove(e);
-    this._up = (e) => this.onUp(e);
-    this._leave = () => this.onLeave();
-    this._menu = (e) => { e.preventDefault(); this.flyOut(this.local(e)); };
-    this._key = (e) => this.onKey(e);
-
-    c.addEventListener("wheel", this._wheel, { passive: false });
-    c.addEventListener("pointerdown", this._down);
-    c.addEventListener("pointerleave", this._leave);
-    c.addEventListener("contextmenu", this._menu);
-    window.addEventListener("pointermove", this._move);
-    window.addEventListener("pointerup", this._up);
-    window.addEventListener("keydown", this._key);
-  }
-
-  destroy() {
-    const c = this.canvas;
-    c.removeEventListener("wheel", this._wheel);
-    c.removeEventListener("pointerdown", this._down);
-    c.removeEventListener("pointerleave", this._leave);
-    c.removeEventListener("contextmenu", this._menu);
-    window.removeEventListener("pointermove", this._move);
-    window.removeEventListener("pointerup", this._up);
-    window.removeEventListener("keydown", this._key);
-    this.stopAll();
+    c.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
+    c.addEventListener("pointerdown", (e) => this.onDown(e));
+    c.addEventListener("pointerleave", () => this.onLeave());
+    c.addEventListener("contextmenu", (e) => { e.preventDefault(); this.flyOut(this.local(e)); });
+    window.addEventListener("pointermove", (e) => this.onMove(e));
+    window.addEventListener("pointerup", (e) => this.onUp(e));
+    window.addEventListener("keydown", (e) => this.onKey(e));
   }
 
   local(e) {
     const r = this.canvas.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   }
-
-  tree() { return this.hooks.getTree ? this.hooks.getTree() : null; }
 
   // ── Smooth zoom ────────────────────────────────────────────────────────────
   onWheel(e) {
@@ -139,7 +117,7 @@ class Controls {
     this.last = this.local(e);
     this.lastT = performance.now();
     this.vel = { x: 0, y: 0 };
-    if (this.canvas.setPointerCapture) this.canvas.setPointerCapture(e.pointerId);
+    this.canvas.setPointerCapture(e.pointerId);
     this.canvas.style.cursor = "grabbing";
   }
 
@@ -185,7 +163,7 @@ class Controls {
     this.lastClick = { t: dbl ? 0 : now, x: p.x, y: p.y };
 
     if (dbl && node) this.flyTo(node);
-    else if (this.hooks.onPick) this.hooks.onPick(node, p);
+    else this.hooks.onPick(node);
   }
 
   startInertia() {
@@ -213,7 +191,7 @@ class Controls {
   // ── Hover ──────────────────────────────────────────────────────────────────
   /** Coalesced to one pick per frame -- pointermove can fire far faster. */
   scheduleHover() {
-    if (this.hoverRaf != null || !this.hooks.onHover) return;
+    if (this.hoverRaf != null) return;
     this.hoverRaf = requestAnimationFrame(() => {
       this.hoverRaf = null;
       if (this.lastPointer && !this.dragging) this.hooks.onHover(this.pickAt(this.lastPointer));
@@ -222,19 +200,19 @@ class Controls {
 
   onLeave() {
     this.lastPointer = null;
-    if (this.hooks.onHover) this.hooks.onHover(null);
+    this.hooks.onHover(null);
   }
 
   // ── Keyboard ───────────────────────────────────────────────────────────────
   onKey(e) {
     const t = e.target;
-    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
 
     const center = { x: this.vp.width / 2, y: this.vp.height / 2 };
     switch (e.key) {
-      case "f": case "F": case "Home": this.fitAll(); break;
-      case "t": case "T": if (this.hooks.onToday) this.hooks.onToday(); break;
+      case "f": case "F": case "Home": this.hooks.onFit(); break;
+      case "t": case "T": this.hooks.onToday(); break;
       case "+": case "=": this.zoomToward(KEY_ZOOM, center); break;
       case "-": case "_": this.zoomToward(1 / KEY_ZOOM, center); break;
       case "ArrowLeft": this.panAnimated(this.vp.width * KEY_PAN, 0); break;
@@ -254,9 +232,7 @@ class Controls {
 
   // ── Camera moves ───────────────────────────────────────────────────────────
   pickAt(p) {
-    const tree = this.tree();
-    if (!tree || !this.hooks.pick) return null;
-    return this.hooks.pick(tree, this.vp.toWorldX(p.x), this.vp.toWorldY(p.y));
+    return this.hooks.pick(this.vp.toWorldX(p.x), this.vp.toWorldY(p.y));
   }
 
   fit(node, padding = 30) {
@@ -277,8 +253,6 @@ class Controls {
    * its day; and so on up to the whole archive.
    */
   flyOut(p) {
-    const tree = this.tree();
-    if (!tree) return;
     const at = p || { x: this.vp.width / 2, y: this.vp.height / 2 };
     const W = this.vp.width * 1.02;
     const H = this.vp.height * 1.02;
@@ -287,14 +261,7 @@ class Controls {
       if (a.w * this.vp.scale > W || a.h * this.vp.scale > H) { target = a; break; }
     }
     if (target) this.fit(target);
-    else this.fitAll();
-  }
-
-  /** Everything worth seeing -- the owner decides what that is (onFit). */
-  fitAll() {
-    if (this.hooks.onFit) { this.hooks.onFit(); return; }
-    const tree = this.tree();
-    if (tree) this.fit(tree);
+    else this.hooks.onFit();
   }
 
   /**
@@ -343,7 +310,7 @@ class Controls {
   }
 
   changed() {
-    if (this.hooks.onChange) this.hooks.onChange();
+    this.hooks.onChange();
     // What is under a still cursor changes when the canvas moves beneath it.
     if (this.lastPointer && !this.dragging) this.scheduleHover();
   }

@@ -77,48 +77,48 @@ const WEEKDAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "F
  * @returns {{clips, minFontScale, worstOverflow, failed, maxZoom}}
  */
 function fillDay(day, clips) {
-  day.children = [];
+  const hours = new Map();
   for (const clip of clips) {
-    const d = toDate(clip.created_at);
-    const t = timeParts(clip, d);
-    const h = child(day, "h" + t.hour, hourLabel(t.hour), DEPTH.HOUR, t, t.hour);
-    h.children.push(clipLeaf(clip, d, t, h));
+    let h = hours.get(clip.hour);
+    if (!h) hours.set(clip.hour, (h = hourNode(day, clip.hour)));
+    h.children.push(clipLeaf(clip, h));
   }
-  delete day._index;
-
-  let weight = 0;
-  for (const h of day.children) { rollUp(h); weight += h.weight; }
-  day.children.sort((a, b) => a.sortKey - b.sortKey);
-  day.weight = weight;
+  day.children = [...hours.values()].sort(bySortKey);
+  for (const h of day.children) rollUp(h);
 
   layoutNode(day);
   return fitStats(day, clips.length);
 }
 
-/** Remove a day's clips, leaving the calendar cell and its counts. */
-function emptyDay(day) {
-  day.children = [];
-  day.weight = 0;
+const bySortKey = (a, b) => a.sortKey - b.sortKey;
+
+/**
+ * Keys are full paths ("root/y2026/m9/d5/h12"), so the 12 PM of one day is
+ * never confused with the 12 PM of another: with flat "h12" keys the
+ * current-hour marker would light the same hour on every day.
+ */
+function hourNode(day, hour) {
+  const h = node(day.key + "/h" + hour, hourLabel(hour), DEPTH.HOUR, null, hour, day);
+  h.labelLong = hourLabel(hour) + " – " + hourLabel((hour + 1) % 24);
+  return h;
 }
 
-function clipLeaf(clip, d, t, parent) {
-  const ts = d.getTime() || 0;
+function clipLeaf(clip, parent) {
+  const when = toDate(clip.created_at);
   const cat = categoryOf(clip);
   const block = blockOf(clip, cat);
 
-  const leaf = node("c" + clip.id, clip.title || cat.label, DEPTH.CLIP, t, ts, parent);
+  const leaf = node("c" + clip.id, clip.title || cat.label, DEPTH.CLIP, null, when.getTime(), parent);
   leaf.clip = clip;
-  leaf.ts = ts;
-  leaf.timeLabel = clockLabel(d);
+  leaf.timeLabel = clockLabel(when);
   // The same text copied several times that day is one card, at the last time.
   leaf.copiesLabel = clip.copy_times && clip.copy_times.length > 1 ? "×" + clip.copy_times.length : "";
   leaf.cat = cat;
   leaf.block = block.css;
   leaf.blockRgb = block.rgb;
-  leaf.headerText = clip.title || cat.label;
   // How much of the header a far-away card paints as a "filename" dash.
-  leaf.titleFrac = Math.min(1, 0.35 + leaf.headerText.length / 40);
-  leaf.weight = clipWeight(clip, cat);
+  leaf.titleFrac = Math.min(1, 0.35 + leaf.label.length / 40);
+  leaf.weight = clipWeight(clip);
   return leaf;
 }
 
@@ -146,9 +146,7 @@ function fitStats(root, clips) {
 
 function node(key, label, depth, time, sortKey, parent) {
   return {
-    key, label, labelLong: label, depth, time,
-    sortKey: sortKey || 0,
-    parent: parent || null,
+    key, label, labelLong: label, depth, time, sortKey, parent,
     children: [], weight: 0, count: 0,
     x: 0, y: 0, w: 0, h: 0,
     hdr: 0, pad: 0, gap: 0,
@@ -157,69 +155,28 @@ function node(key, label, depth, time, sortKey, parent) {
 }
 
 /**
- * Find-or-create a container. Keys are full paths ("root/y2026/m9/d5/h12"), so
- * the 12 PM of one day is never confused with the 12 PM of another: with flat
- * "h12" keys the current-hour marker would light the same hour on every day.
+ * An hour's weight, count, time span, category counts and colour from its
+ * clips, put in CHRONOLOGICAL order -- never size order (see the header).
  */
-function child(parent, localKey, label, depth, t, sortKey) {
-  if (!parent._index) parent._index = new Map();
-  let c = parent._index.get(localKey);
-  if (!c) {
-    c = node(parent.key + "/" + localKey, label, depth, t, sortKey, parent);
-    c.labelLong = longLabel(depth, t);
-    parent.children.push(c);
-    parent._index.set(localKey, c);
-  }
-  return c;
-}
-
-/**
- * Sum weights, counts, time span, category counts and average colour bottom-up,
- * and put children in CHRONOLOGICAL order -- never size order (see the header).
- */
-function rollUp(n) {
-  if (n.clip) {
-    n.count = 1;
-    n.tsMin = n.tsMax = n.ts;
-    return;
-  }
-
-  let w = 0;
-  let c = 0;
-  let tsMin = Infinity;
-  let tsMax = -Infinity;
+function rollUp(h) {
+  h.children.sort(bySortKey);
+  h.count = h.children.length;
+  h.tsMin = h.children[0].sortKey;
+  h.tsMax = h.children[h.count - 1].sortKey;
+  h.cats = {};
   let r = 0;
   let g = 0;
   let b = 0;
-  const cats = {};
-
-  for (const kid of n.children) {
-    rollUp(kid);
-    w += kid.weight;
-    c += kid.count;
-    if (kid.tsMin < tsMin) tsMin = kid.tsMin;
-    if (kid.tsMax > tsMax) tsMax = kid.tsMax;
-
-    const rgb = kid.clip ? kid.blockRgb : kid.avgRgb;
-    r += rgb[0] * kid.weight;
-    g += rgb[1] * kid.weight;
-    b += rgb[2] * kid.weight;
-
-    if (kid.clip) cats[kid.cat.id] = (cats[kid.cat.id] || 0) + 1;
-    else for (const id in kid.cats) cats[id] = (cats[id] || 0) + kid.cats[id];
+  for (const c of h.children) {
+    h.weight += c.weight;
+    r += c.blockRgb[0] * c.weight;
+    g += c.blockRgb[1] * c.weight;
+    b += c.blockRgb[2] * c.weight;
+    h.cats[c.cat.id] = (h.cats[c.cat.id] || 0) + 1;
   }
-
-  n.weight = w;
-  n.count = c;
-  n.tsMin = tsMin;
-  n.tsMax = tsMax;
-  n.cats = cats;
-  n.avgRgb = w > 0 ? [r / w, g / w, b / w] : BG.slice();
-  // A container too small to open is painted as the blend of what is inside
-  // it, so even collapsed regions keep the mosaic's colour.
-  n.blockColor = rgbCss(mix(n.avgRgb, BG, 0.12));
-  n.children.sort((a, b2) => a.sortKey - b2.sortKey);
-  delete n._index;
+  // An hour too small to open is painted as the blend of what is inside it, so
+  // even collapsed regions keep the mosaic's colour.
+  h.blockColor = rgbCss(mix([r / h.weight, g / h.weight, b / h.weight], BG, 0.12));
 }
 
 // ── Card size ────────────────────────────────────────────────────────────────
@@ -234,9 +191,8 @@ function rollUp(n) {
  * megabyte paste compressed to 8x a typical card would need its text drawn at
  * ~1% size, readable only at a zoom level nobody reaches.
  */
-function clipWeight(clip, cat) {
-  const c = cat || categoryOf(clip);
-  if (clip.type === "image" || c.id === "image") return BASE_AREA * IMAGE_FACTOR;
+function clipWeight(clip) {
+  if (clip.type === "image") return BASE_AREA * IMAGE_FACTOR;
 
   const len = Math.max(1, (clip.content || "").length);
   const factor = Math.min(MAX_FACTOR, Math.max(MIN_FACTOR, Math.sqrt(len / TYPICAL_CHARS)));
@@ -309,27 +265,17 @@ function contentRegion(inner, maxArea) {
   return { x: inner.x, y: inner.y, w, h };
 }
 
-/** A node's weight for the purpose of sharing space among its siblings. */
-function lw(n) {
-  return n.lw !== undefined ? n.lw : n.weight;
-}
-
 /**
- * Header, padding and gap for a box, proportional to the box itself.
+ * Header, padding and gap for an hour or a card, proportional to the box itself.
  *
  * Labels are small text in the corner of each box, legible once that box
- * fills your screen, never chrome of a fixed size. Scaling the
- * header with the box gives the same behaviour -- a year's title is readable at
- * the full-archive view, an hour's once you have flown to that day -- and it
- * stays a few percent of the box at every level instead of swamping small ones.
+ * fills your screen, never chrome of a fixed size: an hour's title is readable
+ * once you have flown to its day, and stays a few percent of the box instead of
+ * swamping small ones.
  */
 function chrome(n) {
   const size = Math.sqrt(Math.max(1, n.w * n.h));
-  if (n.depth < 0) {
-    n.hdr = size * 0.004;
-    n.pad = size * 0.004;
-    n.gap = size * 0.004;
-  } else if (!n.clip) {
+  if (!n.clip) {
     n.hdr = Math.max(6, size * 0.024);
     n.pad = n.hdr * 0.28;
     n.gap = n.hdr * 0.22;
@@ -355,31 +301,33 @@ function chrome(n) {
  * ORDER-PRESERVING strip treemap.
  *
  * Fills horizontal strips left to right, top to bottom, closing a strip when
- * adding the next item would make its worst box a worse shape (stripAspect).
+ * adding the next item would make its worst box a worse shape. The WORST box,
+ * not the mean: with the mean, a strip happily absorbs one tiny item as a
+ * 1-unit-wide sliver whenever the average still improves -- measured: hour boxes
+ * 1 x 2,787 world units, their text wrapped at one character per line.
+ *
  * Reading order is exactly array order, which after rollUp() is chronological.
  * Aspect ratios are a little worse than squarify's, which matters little now
  * that cards flow text into multiple columns: a wide strip is a fine card shape.
  */
 function stripLayout(nodes, rect, gap) {
   let total = 0;
-  for (const n of nodes) total += lw(n);
-  if (total <= 0) total = 1;
+  for (const n of nodes) total += n.lw;
 
   const scale = (rect.w * rect.h) / total;
   const width = rect.w;
-  if (width <= 0) return;
 
   // 1. Greedy strips, in order.
   const strips = [];
   let i = 0;
   while (i < nodes.length) {
     let count = 1;
-    let sum = lw(nodes[i]) * scale;
-    let best = stripAspect(nodes, i, count, sum, width, scale);
+    let sum = nodes[i].lw * scale;
+    let best = stripWorst(nodes, i, count, sum, width, scale);
 
     while (i + count < nodes.length) {
-      const nextSum = sum + lw(nodes[i + count]) * scale;
-      const cand = stripAspect(nodes, i, count + 1, nextSum, width, scale);
+      const nextSum = sum + nodes[i + count].lw * scale;
+      const cand = stripWorst(nodes, i, count + 1, nextSum, width, scale);
       if (cand > best) break;
       count++;
       sum = nextSum;
@@ -417,7 +365,7 @@ function stripLayout(nodes, rect, gap) {
     let x = rect.x;
     for (let k = 0; k < st.count; k++) {
       const n = nodes[st.from + k];
-      const w = (lw(n) * scale / st.sum) * width;
+      const w = (n.lw * scale / st.sum) * width;
       n.x = x + half;
       n.y = y + half;
       n.w = Math.max(0.5, w - gap);
@@ -430,101 +378,40 @@ function stripLayout(nodes, rect, gap) {
 
 /** Worst (largest) aspect ratio of `count` items starting at `from` in one strip. */
 function stripWorst(nodes, from, count, sum, width, scale) {
-  if (sum <= 0 || width <= 0) return Infinity;
   const h = sum / width;
   let worst = 0;
   for (let k = 0; k < count; k++) {
-    const w = (lw(nodes[from + k]) * scale / sum) * width;
+    const w = (nodes[from + k].lw * scale / sum) * width;
     const r = w > h ? w / h : h / w;
     if (r > worst) worst = r;
   }
   return worst;
 }
 
-/**
- * Aspect criterion for growing a strip: the WORST box in it, not the mean.
- * With the mean, a strip happily absorbs one tiny item as a 1-unit-wide sliver
- * whenever the average still improves -- measured: hour boxes 1 x 2,787 world
- * units, their text wrapped at one character per line. Squarified treemaps use
- * the worst box for exactly this reason.
- */
-function stripAspect(nodes, from, count, sum, width, scale) {
-  return stripWorst(nodes, from, count, sum, width, scale);
-}
-
 // ── Time helpers ─────────────────────────────────────────────────────────────
-/**
- * Clip timestamps to a Date. The clips table stores created_at as INTEGER Unix
- * SECONDS -- passing one straight to `new Date()` dates every clip to 1970.
- * Anything below 1e12 is seconds (1e12 ms is the year 2001).
- */
-function toDate(value) {
-  if (value instanceof Date) return value;
-  if (typeof value === "number") return new Date(value < 1e12 ? value * 1000 : value);
-  const n = Number(value);
-  if (value !== "" && value !== null && value !== undefined && !Number.isNaN(n)) {
-    return new Date(n < 1e12 ? n * 1000 : n);
-  }
-  return new Date(value);
-}
-
-function timeParts(clip, d) {
-  if (clip.year != null && clip.month != null && clip.day != null && clip.hour != null) {
-    return { year: clip.year, month: clip.month, day: clip.day, hour: clip.hour };
-  }
-  const date = d || toDate(clip.created_at);
-  return {
-    year: date.getFullYear(),
-    month: date.getMonth() + 1,
-    day: date.getDate(),
-    hour: date.getHours(),
-  };
-}
+/** created_at is Unix SECONDS -- passed straight to `new Date()` it dates every clip to 1970. */
+const toDate = (seconds) => new Date(seconds * 1000);
 
 /** "10:42 PM" -- shown on every clip card so you can see WHEN you copied it. */
-function clockLabel(v) {
-  const d = toDate(v);
-  if (Number.isNaN(d.getTime())) return "";
-  let h = d.getHours();
-  const suffix = h < 12 ? "AM" : "PM";
-  h = h % 12 === 0 ? 12 : h % 12;
-  return h + ":" + String(d.getMinutes()).padStart(2, "0") + " " + suffix;
+function clockLabel(date) {
+  const h = date.getHours();
+  return (h % 12 || 12) + ":" + String(date.getMinutes()).padStart(2, "0") + (h < 12 ? " AM" : " PM");
 }
 
 function hourLabel(h) {
-  const base = h % 12 === 0 ? 12 : h % 12;
-  return base + (h < 12 ? " AM" : " PM");
-}
-
-function weekday(t) {
-  return new Date(t.year, t.month - 1, t.day).getDay();
-}
-
-function dayLabel(t) {
-  return WEEKDAY_SHORT[weekday(t)] + " " + t.day;
-}
-
-function longLabel(depth, t) {
-  switch (depth) {
-    case DEPTH.YEAR: return String(t.year);
-    case DEPTH.MONTH: return MONTH_LONG[t.month - 1] + " " + t.year;
-    case DEPTH.DAY: return WEEKDAY_LONG[weekday(t)] + " " + t.day + " " + MONTH_LONG[t.month - 1];
-    case DEPTH.HOUR: return hourLabel(t.hour) + " – " + hourLabel((t.hour + 1) % 24);
-    default: return "";
-  }
+  return (h % 12 || 12) + (h < 12 ? " AM" : " PM");
 }
 
 /** Key of the hour container a Date falls in -- for the current-hour marker. */
-function hourKey(date) {
-  const d = toDate(date);
+function hourKey(d) {
   return "root/y" + d.getFullYear() + "/m" + (d.getMonth() + 1) +
          "/d" + d.getDate() + "/h" + d.getHours();
 }
 
 module.exports = {
-  fillDay, emptyDay, node, timeParts,
+  fillDay, node,
   DEPTH, CARD_FONT_PX, CARD_LINE_H, CARD_CHAR_W, COL_GAP,
   BASE_AREA, MIN_FACTOR, MAX_FACTOR, FONT_SCALE_FLOOR, READABLE_PX,
-  MONTH_SHORT, MONTH_LONG, WEEKDAY_SHORT,
-  toDate, clockLabel, dayLabel, longLabel, hourKey,
+  MONTH_SHORT, MONTH_LONG, WEEKDAY_SHORT, WEEKDAY_LONG,
+  toDate, clockLabel, hourKey,
 };

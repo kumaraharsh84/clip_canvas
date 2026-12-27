@@ -17,12 +17,12 @@
 // practice: today) are reloaded, and nothing else on the canvas moves.
 // ─────────────────────────────────────────────────────────────────────────────
 
-const { Viewport } = require("./viewport");
+const { Viewport, MAX_SCALE } = require("./viewport");
 const { Renderer2D } = require("./renderer2d");
 const { Controls } = require("./controls");
 const { ImageCache } = require("./imagecache");
 const { TextureCache } = require("./texturecache");
-const { fillDay, emptyDay, hourKey, timeParts, toDate } = require("./layout");
+const { fillDay, hourKey } = require("./layout");
 const Cal = require("./calendar");
 const { describeNode } = require("./describe");
 const { mountTimelineStrip } = require("./timelinestrip");
@@ -33,7 +33,6 @@ const BATCH_MAX_DAYS = 60;       // days per forDays request
 const BATCH_MAX_CLIPS = 4000;    // clips per forDays request (a bigger day still loads alone)
 const MAX_LOADED_CLIPS = 40000;  // beyond this, off-screen days are dropped
 const PUMP_DELAY_MS = 40;
-const BASE_MAX_ZOOM = 8;
 
 /**
  * @param {HTMLElement} host      container element (sized by CSS)
@@ -41,10 +40,10 @@ const BASE_MAX_ZOOM = 8;
  * @param {function}    opts.onSelect     (clipOrNull, node) => void
  * @param {function}    opts.onHover      (nodeOrNull) => void
  * @param {function}    opts.onFrame      (stats) => void
- * @param {function}    opts.resolveImage (clip, size) => URL of a picture at least
- *                                        `size` px wide, or URLs to try in order
+ * @param {function}    opts.resolveImage (clip, size) => URLs to try, in order, for a
+ *                                        picture at least `size` px wide
  */
-function mountTimeCanvas(host, opts = {}) {
+function mountTimeCanvas(host, opts) {
   const canvas = document.createElement("canvas");
   canvas.className = "time-canvas-2d";
   canvas.style.display = "block";
@@ -52,7 +51,7 @@ function mountTimeCanvas(host, opts = {}) {
   host.appendChild(canvas);
 
   const vp = new Viewport();
-  const images = new ImageCache({ resolve: opts.resolveImage, onReady: () => invalidate() });
+  const images = new ImageCache({ resolve: opts.resolveImage, onReady: invalidate });
   const textures = new TextureCache();
   const renderer = new Renderer2D(canvas, { imageCache: images, textureCache: textures });
 
@@ -63,8 +62,8 @@ function mountTimeCanvas(host, opts = {}) {
   let dirty = true;
   let raf = null;
   let lastStats = null;
-  const frameListeners = new Set();
-  const dataListeners = new Set();
+  const frameListeners = [];
+  const dataListeners = [];
 
   // Loading state.
   const loaded = new Map();   // dayId -> { day, clips, seen, fit }
@@ -109,8 +108,7 @@ function mountTimeCanvas(host, opts = {}) {
     invalidate();
   }
 
-  const ro = new ResizeObserver(resize);
-  ro.observe(host);
+  new ResizeObserver(resize).observe(host);
 
   // ── Data ───────────────────────────────────────────────────────────────────
   /**
@@ -126,20 +124,18 @@ function mountTimeCanvas(host, opts = {}) {
     countsReady = false;
     unloadAll();
     renderer.selectedKey = null;
-    const ok = await refreshCounts();
-    if (!ok) return false;
+    if (!(await refreshCounts())) return;
     if (view === "today") showToday(false);
     else if (view === "fit") fitAll(false);
-    invalidate();
-    return true;
   }
 
   /**
    * Re-read the counts. Call after anything that changes clips (a capture, an
    * edit, a delete). Only loaded days whose signature changed are reloaded.
+   * @returns {Promise<boolean>} whether the counts are now those of the source
    */
   async function refreshCounts() {
-    if (!source) return false;
+    if (!source) return false; // the date changed before there was one
     const gen = sourceGen;
     let rows;
     try {
@@ -151,7 +147,7 @@ function mountTimeCanvas(host, opts = {}) {
     }
     if (gen !== sourceGen) return false;
 
-    const years = Cal.yearsFor(rows || []);
+    const years = Cal.yearsFor(rows);
     if (years.join() !== root.years.join()) {
       // A new year at either end (or a first launch). Existing years keep
       // their places -- they are anchored to the year number -- so only the
@@ -159,7 +155,7 @@ function mountTimeCanvas(host, opts = {}) {
       unloadAll();
       root = Cal.buildCalendar(years);
     }
-    Cal.applyCounts(root, rows || []);
+    Cal.applyCounts(root, rows);
     countsReady = true;
 
     // Stale or emptied days: reload if on screen (the pump does), else drop.
@@ -245,9 +241,9 @@ function mountTimeCanvas(host, opts = {}) {
         const res = await source.forDays(req);
         if (gen !== sourceGen) return;
         layoutGen++;
-        for (const r of res || []) {
+        for (const r of res) {
           const d = Cal.dayNode(root, r.year, r.month, r.day);
-          if (d) attach(d, r.clips || []);
+          if (d) attach(d, r.clips); // its year may have gone meanwhile
         }
       } catch (err) {
         lastError = err;
@@ -276,7 +272,7 @@ function mountTimeCanvas(host, opts = {}) {
     d.loadedSig = d.sig;
     loaded.set(d.dayId, { day: d, clips: clips.length, seen: performance.now(), fit });
     loadedClips += clips.length;
-    raiseMaxZoom(fit.maxZoom);
+    vp.maxScale = Math.max(vp.maxScale, fit.maxZoom);
 
     // The selected clip, copied again: its card moved, so show it as it is now.
     const leaf = selectedClip && findLeafByKey(d, "c" + selectedClip.id);
@@ -288,19 +284,16 @@ function mountTimeCanvas(host, opts = {}) {
     if (!entry) return;
     loaded.delete(d.dayId);
     loadedClips -= entry.clips;
-    emptyDay(d);
+    d.children = [];
     d.loaded = false;
     d.loadedSig = null;
-    if (renderer.selectedKey && renderer.selectedKey.startsWith("c")) {
-      // The selection may have been in this day; the card is gone either way.
-      if (!findLeafByKey(root, renderer.selectedKey)) renderer.selectedKey = null;
-    }
+    // The selection may have been in this day.
+    if (renderer.selectedKey && !findLeafByKey(root, renderer.selectedKey)) renderer.selectedKey = null;
   }
 
   function unloadAll() {
     for (const entry of Array.from(loaded.values())) unload(entry.day);
-    loadedClips = 0;
-    vp.maxScale = Math.max(BASE_MAX_ZOOM, vp.scale);
+    vp.maxScale = Math.max(MAX_SCALE, vp.scale);
   }
 
   /** Over budget: drop the days seen longest ago that are not on screen. */
@@ -314,10 +307,6 @@ function mountTimeCanvas(host, opts = {}) {
       if (loadedClips <= MAX_LOADED_CLIPS * 0.8) break;
       unload(e.day);
     }
-  }
-
-  function raiseMaxZoom(z) {
-    if (z > vp.maxScale) vp.maxScale = z;
   }
 
   function settleIdle() {
@@ -352,7 +341,7 @@ function mountTimeCanvas(host, opts = {}) {
     if (changed) Cal.markFuture(root, now);
     return changed;
   }
-  const nowTimer = setInterval(() => {
+  setInterval(() => {
     const prev = renderer.nowKey;
     if (markNow()) refreshCounts();
     else if (renderer.nowKey !== prev) invalidate();
@@ -384,12 +373,11 @@ function mountTimeCanvas(host, opts = {}) {
 
   /**
    * Fly to a clip, loading its day first if needed, and select it. `clip` is
-   * any row with id and created_at (a search result, say).
+   * any clip row (a search result, say).
    * @returns {Promise<object|null>} the clip's node
    */
   async function reveal(clip) {
-    const t = timeParts(clip, toDate(clip.created_at));
-    const d = Cal.dayNode(root, t.year, t.month, t.day);
+    const d = Cal.dayNode(root, clip.year, clip.month, clip.day);
     if (!d) return null;
     if (!d.loaded || d.loadedSig !== d.sig) await loadDays([d]);
     const leaf = findLeafByKey(d, "c" + clip.id);
@@ -410,9 +398,8 @@ function mountTimeCanvas(host, opts = {}) {
   // ── Input ──────────────────────────────────────────────────────────────────
   const controls = new Controls(canvas, vp, {
     onChange: invalidate,
-    getTree: () => root,
-    pick: (t, wx, wy) => renderer.pick(t, wx, wy),
-    onPick: (node) => select(node),
+    pick: (wx, wy) => renderer.pick(root, wx, wy),
+    onPick: select,
     onHover: (node) => {
       const key = node ? node.key : null;
       if (key !== renderer.hoverKey) {
@@ -421,8 +408,8 @@ function mountTimeCanvas(host, opts = {}) {
       }
       if (opts.onHover) opts.onHover(node);
     },
-    onFit: () => fitAll(true),
-    onToday: () => showToday(true),
+    onFit: fitAll,
+    onToday: showToday,
   });
 
   markNow();
@@ -448,28 +435,16 @@ function mountTimeCanvas(host, opts = {}) {
     /** The box that currently frames the view -- "where am I". */
     framed: () => renderer.framedNode(root, vp),
     describe: describeNode,
-    /** Subscribe to every drawn frame. Returns an unsubscribe function. */
-    onFrame(fn) { frameListeners.add(fn); return () => frameListeners.delete(fn); },
-    /** Subscribe to data changes (new counts). Returns an unsubscribe function. */
-    onData(fn) { dataListeners.add(fn); return () => dataListeners.delete(fn); },
+    /** Subscribe to every drawn frame. */
+    onFrame: (fn) => { frameListeners.push(fn); },
+    /** Subscribe to data changes (new counts). */
+    onData: (fn) => { dataListeners.push(fn); },
     stats: () => ({
       frame: lastStats,
       loaded: loadedSummary(),
       images: images.stats(), textures: textures.stats(),
       error: lastError ? String(lastError.message || lastError) : null,
     }),
-    destroy() {
-      ro.disconnect();
-      clearInterval(nowTimer);
-      clearTimeout(pumpTimer);
-      controls.destroy();
-      images.clear();
-      textures.clear();
-      if (raf != null) cancelAnimationFrame(raf);
-      frameListeners.clear();
-      dataListeners.clear();
-      canvas.remove();
-    },
   };
 
   /** What is loaded, and how well its text fits, over the loaded days. */
@@ -504,29 +479,27 @@ function findLeafByKey(n, key) {
  */
 function memorySource(clips) {
   const byDay = new Map();
-  for (const clip of clips || []) {
-    const t = timeParts(clip, toDate(clip.created_at));
-    const id = Cal.dayId(t.year, t.month, t.day);
+  for (const clip of clips) {
+    const id = Cal.dayId(clip.year, clip.month, clip.day);
     let list = byDay.get(id);
     if (!list) byDay.set(id, (list = []));
     list.push(clip);
   }
-  const secs = (c) => Math.floor(toDate(c.created_at).getTime() / 1000);
-  for (const list of byDay.values()) list.sort((a, b) => secs(a) - secs(b) || a.id - b.id);
+  for (const list of byDay.values()) list.sort((a, b) => a.created_at - b.created_at || a.id - b.id);
 
   return {
     async dayCounts() {
       const rows = [];
       for (const list of byDay.values()) {
-        const t = timeParts(list[0], toDate(list[0].created_at));
+        const { year, month, day } = list[0];
         const per = new Map();
         for (const c of list) {
-          const cat = c.category || categoryOf(c).id;
-          let r = per.get(cat);
-          if (!r) per.set(cat, (r = { year: t.year, month: t.month, day: t.day, category: cat, n: 0, t0: Infinity, t1: 0, v: 0, dv: 0 }));
+          const category = categoryOf(c).id;
+          let r = per.get(category);
+          if (!r) per.set(category, (r = { year, month, day, category, n: 0, t0: Infinity, t1: 0, v: 0 }));
           r.n++;
-          r.t0 = Math.min(r.t0, secs(c));
-          r.t1 = Math.max(r.t1, secs(c));
+          r.t0 = Math.min(r.t0, c.created_at);
+          r.t1 = Math.max(r.t1, c.created_at);
         }
         rows.push(...per.values());
       }

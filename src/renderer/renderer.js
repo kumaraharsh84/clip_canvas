@@ -66,9 +66,8 @@
       // thumbnail saved at capture is enough; the full picture is asked for
       // above that, and stands in if the thumbnail has gone missing.
       resolveImage: (clip, size) => {
-        if (!clip.asset_path) return clip.content;
         const full = assetUrl(clip.asset_path);
-        return clip.thumbnail_path && size <= THUMB_WIDTH ? [assetUrl(clip.thumbnail_path), full] : full;
+        return clip.thumbnail_path && size <= THUMB_WIDTH ? [assetUrl(clip.thumbnail_path), full] : [full];
       },
     });
     mountTimelineStrip(el.timeline, tc);
@@ -79,7 +78,11 @@
     window.__tc = tc;
 
     wireEvents();
-    await Promise.all([loadWorkspaces(), loadCaptureState(), loadDevFlag()]);
+    await Promise.all([
+      loadWorkspaces(),
+      api.capture.state().then(setCaptureUi),
+      api.settings.get().then((s) => { dev = s.dev; }),
+    ]);
     // The app opens on today: the current day is the working place, and the
     // rest of history is one zoom-out away.
     await tc.setSource(makeSource(), { view: "today" });
@@ -105,19 +108,18 @@
   }
 
   async function loadBoards() {
-    const boards = await api.boards.list(Number(el.workspace.value));
+    const boards = await api.boards.list();
     el.board.innerHTML = '<option value="">All boards</option>' +
       boards.map((b) => `<option value="${b.id}">${esc(b.name)} (${b.clip_count})</option>`).join("");
     el.board.parentElement.hidden = boards.length === 0;
   }
 
-  /** What the canvas loads through: the current workspace, board and filter. */
+  /**
+   * What the canvas loads through: the current board and filter. The main
+   * process adds the active workspace (ipc.js).
+   */
   function makeSource() {
-    const opts = {
-      workspaceId: Number(el.workspace.value) || undefined,
-      boardId: Number(el.board.value) || undefined,
-      filter: el.filter.value,
-    };
+    const opts = { boardId: Number(el.board.value) || undefined, filter: el.filter.value };
     return {
       dayCounts: () => api.clips.dayCounts(opts),
       forDays: (days) => api.clips.forDays({ ...opts, days }),
@@ -160,27 +162,11 @@
     return n;
   }
 
-  async function loadDevFlag() {
-    try {
-      dev = !!(await api.settings.get()).dev;
-    } catch (_) {
-      dev = false;
-    }
-  }
-
   // ── Capture state ──────────────────────────────────────────────────────────
-  async function loadCaptureState() {
-    try {
-      setCaptureUi(await api.capture.state());
-    } catch (_) {
-      el.capture.hidden = true; // an older main process without the channel
-    }
-  }
-
   /** { paused, error } from main: error means copies cannot be read or saved. */
   function setCaptureUi(s) {
-    paused = !!(s && s.paused);
-    const error = !paused && !!(s && s.error);
+    paused = s.paused;
+    const error = !paused && s.error;
     el.capture.textContent = error ? "Capture error" : paused ? "Capture paused" : "Capturing";
     el.capture.classList.toggle("paused", paused);
     el.capture.classList.toggle("error", error);
@@ -192,19 +178,17 @@
   }
 
   // ── Info panel ─────────────────────────────────────────────────────────────
-  // Where you are, and what is under the
-  // cursor. Falls back to the selection, then to wherever the camera is.
+  // Where you are, and what is under the cursor. Falls back to the selection,
+  // then to wherever the camera is.
   function scheduleInfo() {
     if (infoRaf != null) return;
     infoRaf = requestAnimationFrame(() => { infoRaf = null; renderInfo(); });
   }
 
   function renderInfo() {
-    const node = hovered || selectedNode || tc.framed() || tc.getTree();
-    const d = node ? tc.describe(node) : null;
-    if (!d) { el.infoPath.textContent = ""; el.infoTitle.textContent = ""; return; }
+    const d = tc.describe(hovered || selectedNode || tc.framed());
 
-    const path = d.path || [];
+    const { path } = d;
     el.infoPath.innerHTML = path.length
       ? path.map((p, i) => (i === path.length - 1 ? `<b>${esc(p)}</b>` : esc(p))).join(" › ")
       : "<b>Everything</b>";
@@ -226,7 +210,7 @@
       el.infoMeta.textContent = lines.join("\n");
       el.infoCats.innerHTML = "";
     } else {
-      el.infoTitle.textContent = d.title || "All clips";
+      el.infoTitle.textContent = d.title;
       el.infoMeta.textContent = d.count
         ? `${d.count.toLocaleString()} ${d.count === 1 ? "clip" : "clips"}` + (d.span ? `\n${d.span}` : "")
         : "nothing copied";
@@ -236,10 +220,8 @@
   }
 
   function renderLegend(root) {
-    const cats = root && root.cats ? root.cats : {};
     const byId = tc.categoryById;
-    el.legend.replaceChildren(...Object.entries(cats)
-      .filter(([id]) => byId[id])
+    el.legend.replaceChildren(...Object.entries(root.cats)
       .sort((a, b) => b[1] - a[1])
       .map(([id, n]) => h("span", "chip", swatch(byId[id].ink), byId[id].label + " ", h("span", "n", String(n)))));
     el.legend.hidden = !el.legend.children.length;
@@ -261,18 +243,18 @@
   // ── Selection / details ────────────────────────────────────────────────────
   function onSelect(clip, node) {
     selected = clip;
-    selectedNode = node || null;
+    selectedNode = node;
     scheduleInfo();
     if (!clip) { el.details.hidden = true; return; }
 
     el.details.hidden = false;
-    const d = node ? tc.describe(node) : null;
-    el.dType.textContent = d ? d.category : clip.type;
-    el.dType.style.color = d ? d.color : "";
-    el.dType.style.borderColor = d ? d.color + "66" : "";
-    el.dWhen.textContent = d ? d.when : "";
+    const d = tc.describe(node);
+    el.dType.textContent = d.category;
+    el.dType.style.color = d.color;
+    el.dType.style.borderColor = d.color + "66";
+    el.dWhen.textContent = d.when;
     el.dTitle.value = clip.title || "";
-    const copies = d ? d.copies : [];
+    const { copies } = d;
     el.dCopies.hidden = !copies.length;
     el.dCopies.textContent = copies.length ? `Copied ${copies.length} times: ${copies.join(" · ")}` : "";
 
@@ -283,13 +265,12 @@
     el.dDelete.hidden = trashed;
     el.dRestore.hidden = !trashed;
 
-    const bytes = clip.file_size_bytes || (clip.content ? clip.content.length : 0);
     el.dMeta.textContent =
-      `#${clip.id} · ${fmtBytes(bytes)} · ${clip.source || "clipboard"}` +
-      (clip.tags && clip.tags.length ? " · " + clip.tags.join(", ") : "") +
+      `#${clip.id} · ${fmtBytes(clip.file_size_bytes)} · ${clip.source}` +
+      (clip.tags.length ? " · " + clip.tags.join(", ") : "") +
       (trashed ? " · in Trash" : "");
 
-    if (clip.type === "image" && clip.asset_path) {
+    if (clip.type === "image") {
       const img = document.createElement("img");
       img.alt = "clip " + clip.id;
       img.src = assetUrl(clip.asset_path);
@@ -340,11 +321,7 @@
 
     let found;
     try {
-      found = await api.clips.search({
-        query: q,
-        workspaceId: Number(el.workspace.value) || undefined,
-        boardId: Number(el.board.value) || undefined,
-      });
+      found = await api.clips.search({ query: q, boardId: Number(el.board.value) || undefined });
     } catch (err) {
       found = [];
       console.error(err);
@@ -387,22 +364,14 @@
     if (!hit) return;
     closeResults();
     el.search.blur(); // keys now act on the clip, not on the search text
-    if (!matchesFilter(hit, el.filter.value)) {
+    const shown = { // a hit is never in Trash
+      active: !hit.is_archived, starred: hit.is_starred, pinned: hit.is_pinned, archived: hit.is_archived, all: true,
+    };
+    if (!shown[el.filter.value]) {
       el.filter.value = "all";
       await resource();
     }
     await tc.reveal(hit);
-  }
-
-  function matchesFilter(c, f) {
-    switch (f) {
-      case "trash": return !!c.deleted_at;
-      case "starred": return !c.deleted_at && !!c.is_starred;
-      case "pinned": return !c.deleted_at && !!c.is_pinned;
-      case "archived": return !c.deleted_at && !!c.is_archived;
-      case "all": return !c.deleted_at;
-      default: return !c.deleted_at && !c.is_archived;
-    }
   }
 
   function closeResults() {
@@ -496,15 +465,14 @@
   }
 
   async function emptyTrash() {
-    const opts = { workspaceId: Number(el.workspace.value) || undefined };
-    const t = await api.clips.trashSummary(opts);
-    if (!t || !t.count) { flash(el.emptyTrash, "Trash is empty"); return; }
+    const t = await api.clips.trashSummary();
+    if (!t.count) { flash(el.emptyTrash, "Trash is empty"); return; }
     const ok = window.confirm(
       `Permanently delete ${t.count.toLocaleString()} ${t.count === 1 ? "clip" : "clips"} ` +
       `(${fmtBytes(t.bytes)}) from Trash?\n\nThis cannot be undone.`
     );
     if (!ok) return;
-    await api.clips.emptyTrash(opts);
+    await api.clips.emptyTrash();
     deselect();
     await tc.refresh();
   }
@@ -512,15 +480,13 @@
   // ── Helpers ────────────────────────────────────────────────────────────────
   /** created_at is Unix SECONDS -- see the note at the top of db.js. */
   function whenText(ts) {
-    const n = Number(ts) || 0;
-    const d = new Date(n < 1e12 ? n * 1000 : n);
-    return d.toLocaleString(undefined, {
+    return new Date(ts * 1000).toLocaleString(undefined, {
       day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit",
     });
   }
 
   function assetUrl(rel) {
-    return "clip-asset://" + String(rel).replace(/\\/g, "/");
+    return "clip-asset://" + rel;
   }
 
   function oneLine(c) {

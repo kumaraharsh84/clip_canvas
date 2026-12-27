@@ -48,7 +48,6 @@ const DEFS = [
   ["json",    "JSON / config", "#aab94c", "json"],
   ["shell",   "Shell",         "#5ec46f", "shell"],
   ["code",    "Other code",    "#9d74e0", "code"],
-  ["file",    "File",          "#8c9eb5", "none"],
 ];
 
 const CATEGORIES = {};
@@ -114,7 +113,6 @@ function categoryOf(clip) {
 
 function detect(clip) {
   if (clip.type === "image") return CATEGORIES.image;
-  if (clip.type === "file") return CATEGORIES.file;
 
   const text = clip.content || "";
   const head = text.length > 4000 ? text.slice(0, 4000) : text;
@@ -396,9 +394,8 @@ function looksLikeProse(src) {
  * reference's adjacent files stay distinct.
  */
 function blockOf(clip, cat) {
-  const c = cat || categoryOf(clip);
   const j = hash01(clip.id) * 2 - 1; // -1..1, stable per clip
-  const rgb = j >= 0 ? mix(c.blockRgb, WHITE, j * 0.13) : mix(c.blockRgb, BG, -j * 0.22);
+  const rgb = j >= 0 ? mix(cat.blockRgb, WHITE, j * 0.13) : mix(cat.blockRgb, BG, -j * 0.22);
   return { rgb, css: rgbCss(rgb) };
 }
 

@@ -24,7 +24,7 @@
     // ─────────────────────────────────────────────────────────────────────────────
 
     class LRU {
-      constructor({ maxCost = 1_000_000, onEvict = null } = {}) {
+      constructor({ maxCost, onEvict = null }) {
         this.maxCost = maxCost;
         this.onEvict = onEvict;
         this.map = new Map(); // Map preserves insertion order = recency order here
@@ -40,16 +40,11 @@
         return e.value;
       }
 
-      set(key, value, cost = 1) {
+      set(key, value, cost) {
         const prev = this.map.get(key);
         if (prev !== undefined) { this.cost -= prev.cost; this.map.delete(key); }
         this.map.set(key, { value, cost });
         this.cost += cost;
-        this.trim();
-        return value;
-      }
-
-      trim() {
         // Map iteration starts at the least-recently-used entry.
         while (this.cost > this.maxCost && this.map.size > 1) {
           const oldest = this.map.keys().next().value;
@@ -60,14 +55,8 @@
         }
       }
 
-      clear() {
-        if (this.onEvict) for (const [k, e] of this.map) this.onEvict(k, e.value);
-        this.map.clear();
-        this.cost = 0;
-      }
-
       stats() {
-        return { entries: this.map.size, cost: this.cost, maxCost: this.maxCost };
+        return { entries: this.map.size, cost: this.cost };
       }
     }
 
@@ -163,22 +152,21 @@
 
     /** Run the scanner across every hard line of `text`. */
     function walkText(text, cols, out) {
-      const src = text || "";
-      if (src.length === 0) {
+      if (text.length === 0) {
         if (out) out.push("");
         return 1;
       }
 
       let lines = 0;
       let i = 0;
-      const n = src.length;
+      const n = text.length;
 
       for (;;) {
-        let nl = src.indexOf("\n", i);
+        let nl = text.indexOf("\n", i);
         const isLast = nl === -1;
         if (isLast) nl = n;
 
-        lines += walkSegment(src, i, nl, cols, out);
+        lines += walkSegment(text, i, nl, cols, out);
 
         if (isLast) break;
         i = nl + 1;
@@ -209,7 +197,7 @@
 
       const out = [];
       walkText(text, cols, out);
-      wrapCache.set(key, out, (text || "").length + 64);
+      wrapCache.set(key, out, text.length + 64);
       return out;
     }
 
@@ -235,9 +223,6 @@
     const TARGET_COL_CHARS = 72; // comfortable measure for a single column
     const MIN_COL_CHARS = 20;    // below this, prefer fewer columns
 
-    /**
-     * @returns {{columns, colChars, totalLines, linesPerColumn, neededHeight}}
-     */
     // Column shape limits. Without them, a card the strip layout made very wide
     // and very short -- the last strip of a container often is -- pours its text
     // into hundreds of one-line columns: complete, and unreadable (1,929 columns
@@ -247,6 +232,7 @@
     const MIN_LINES_PER_COL = 12;
     const MAX_COL_CHARS = 120;
 
+    /** @returns {{columns, colChars, totalLines, linesPerColumn, neededHeight}} */
     function cardFlow(text, innerWidth, charW, lineH, colGap) {
       const shape = (wanted) => {
         let k = Math.max(1, wanted);
@@ -310,36 +296,28 @@
     // Nothing is truncated -- it is all there, it is just small until you zoom --
     // and box size is free to be chosen for the look of the mosaic.
 
+    const MIN_SCALE = 0.0005;
+
     /**
      * @returns {{scale, fits, columns, colChars, totalLines, linesPerColumn, neededHeight}}
      *          geometry in the same units as innerW/innerH, at font scale `scale`
      */
-    function fitCard(text, innerW, innerH, charW, lineH, colGap, minScale = 0.0005) {
-      const src = text || "";
-      const flowAt = (s) => cardFlow(src, innerW, charW * s, lineH * s, colGap * s);
+    function fitCard(text, innerW, innerH, charW, lineH, colGap) {
+      const flowAt = (s) => cardFlow(text, innerW, charW * s, lineH * s, colGap * s);
       const fitsAt = (s) => flowAt(s).neededHeight <= innerH * (1 + 1e-9);
 
-      if (!(innerW > 0) || !(innerH > 0)) {
-        return { scale: minScale, fits: false, ...flowAt(minScale) };
-      }
       // Fitting is not enough on its own: a short clip in a tall, thin card fits at
       // full size wrapped every 4 characters. Cap the scale so a line holds at
       // least MIN_COL_CHARS characters (or the whole longest line, if shorter).
-      const minChars = Math.min(MIN_COL_CHARS, longestLine(src));
-      const sCap = Math.min(1, Math.max(minScale, innerW / (minChars * charW)));
-
-      if (sCap >= 1 && fitsAt(1)) return { scale: 1, fits: true, ...flowAt(1) };
-      if (fitsAt(sCap)) {
-        if (sCap >= 1) return { scale: 1, fits: true, ...flowAt(1) };
-        // largest fitting scale is at or above the cap -> the cap wins
-        return { scale: sCap, fits: true, ...flowAt(sCap) };
-      }
+      const minChars = Math.min(MIN_COL_CHARS, longestLine(text));
+      const sCap = Math.min(1, Math.max(MIN_SCALE, innerW / (minChars * charW)));
+      if (fitsAt(sCap)) return { scale: sCap, fits: true, ...flowAt(sCap) };
 
       // Area says the text needs about len * charW * lineH * s^2. Start there and
       // bracket, because ragged line ends and hard newlines make the real answer
       // somewhat smaller -- then bisect in log space to within 2%.
-      const need = Math.max(1, src.length) * charW * lineH;
-      let s = Math.min(sCap, Math.max(minScale, Math.sqrt((innerW * innerH) / need)));
+      const need = Math.max(1, text.length) * charW * lineH;
+      let s = Math.min(sCap, Math.max(MIN_SCALE, Math.sqrt((innerW * innerH) / need)));
       let lo;
       let hi;
 
@@ -349,9 +327,9 @@
         while (hi < sCap && fitsAt(hi)) { lo = hi; hi = Math.min(sCap, hi * 1.5); }
       } else {
         hi = s;
-        lo = Math.max(minScale, s / 1.5);
-        while (lo > minScale && !fitsAt(lo)) { hi = lo; lo = Math.max(minScale, lo / 1.5); }
-        if (!fitsAt(lo)) return { scale: minScale, fits: false, ...flowAt(minScale) };
+        lo = Math.max(MIN_SCALE, s / 1.5);
+        while (lo > MIN_SCALE && !fitsAt(lo)) { hi = lo; lo = Math.max(MIN_SCALE, lo / 1.5); }
+        if (!fitsAt(lo)) return { scale: MIN_SCALE, fits: false, ...flowAt(MIN_SCALE) };
       }
 
       for (let k = 0; k < 24 && hi / lo > 1.02; k++) {
@@ -420,7 +398,6 @@
       ["json",    "JSON / config", "#aab94c", "json"],
       ["shell",   "Shell",         "#5ec46f", "shell"],
       ["code",    "Other code",    "#9d74e0", "code"],
-      ["file",    "File",          "#8c9eb5", "none"],
     ];
 
     const CATEGORIES = {};
@@ -486,7 +463,6 @@
 
     function detect(clip) {
       if (clip.type === "image") return CATEGORIES.image;
-      if (clip.type === "file") return CATEGORIES.file;
 
       const text = clip.content || "";
       const head = text.length > 4000 ? text.slice(0, 4000) : text;
@@ -768,9 +744,8 @@
      * reference's adjacent files stay distinct.
      */
     function blockOf(clip, cat) {
-      const c = cat || categoryOf(clip);
       const j = hash01(clip.id) * 2 - 1; // -1..1, stable per clip
-      const rgb = j >= 0 ? mix(c.blockRgb, WHITE, j * 0.13) : mix(c.blockRgb, BG, -j * 0.22);
+      const rgb = j >= 0 ? mix(cat.blockRgb, WHITE, j * 0.13) : mix(cat.blockRgb, BG, -j * 0.22);
       return { rgb, css: rgbCss(rgb) };
     }
 
@@ -866,9 +841,6 @@
       code: words(JS_KW + " " + PY_KW + " " + C_KW),
     };
 
-    // Languages whose SQL-style keywords are case-insensitive.
-    const CASE_INSENSITIVE = new Set(["sql"]);
-
     const isWord = (c) =>
       (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
       c === 95 || c === 36 || c >= 128;
@@ -914,7 +886,7 @@
 
       const prose = lang === "prose" || lang === "none";
       const kw = KEYWORDS[lang];
-      const lower = CASE_INSENSITIVE.has(lang);
+      const lower = lang === "sql"; // its keywords are case-insensitive
       let i = 0;
 
       while (i < n) {
@@ -1028,20 +1000,17 @@
     // you see INSIDE it -- framing a month means you are looking at days.
     // ─────────────────────────────────────────────────────────────────────────────
 
-    const LEVEL = {
-      YEARS:  { id: "years",  label: "500%" },
-      MONTHS: { id: "months", label: "400%" },
-      DAYS:   { id: "days",   label: "300%" },
-      HOURS:  { id: "hours",  label: "200%" },
-      CLIPS:  { id: "clips",  label: "100%" },
-    };
+    const LEVELS = [
+      { id: "years",  label: "500%" },
+      { id: "months", label: "400%" },
+      { id: "days",   label: "300%" },
+      { id: "hours",  label: "200%" },
+      { id: "clips",  label: "100%" },
+    ];
 
-    const BY_DEPTH = [LEVEL.YEARS, LEVEL.MONTHS, LEVEL.DAYS, LEVEL.HOURS, LEVEL.CLIPS];
-
-    /** Level shown when a node of `depth` is framed + 1, i.e. what you see in it. */
-    function levelForDepth(depth) {
-      if (depth <= 0) return LEVEL.YEARS;
-      return BY_DEPTH[Math.min(BY_DEPTH.length - 1, depth)];
+    /** The level seen inside a framed box: a year (depth 0) shows months. */
+    function levelInside(depth) {
+      return LEVELS[Math.min(LEVELS.length - 1, depth + 1)];
     }
 
     /**
@@ -1054,7 +1023,7 @@
       return Math.min(1024, p2);
     }
 
-    module.exports = { levelForDepth, thumbBudget };
+    module.exports = { levelInside, thumbBudget };
 
   });
 
@@ -1080,13 +1049,13 @@
     const MAX_SCALE = 8;
 
     class Viewport {
-      constructor({ width = 0, height = 0, scale = 1 } = {}) {
+      constructor() {
         // Top-left of the viewport in WORLD coordinates.
         this.x = 0;
         this.y = 0;
-        this.scale = scale;
-        this.width = width;   // CSS px
-        this.height = height; // CSS px
+        this.scale = 1;
+        this.width = 0;  // CSS px
+        this.height = 0; // CSS px
         // Per-canvas limits. The ceiling is raised to whatever zoom makes the
         // smallest text of any loaded day readable (layout.fillDay -> maxZoom), so
         // every clip can actually be read, not merely be present.
@@ -1139,17 +1108,14 @@
       zoomAt(sx, sy, factor) {
         const wx = this.toWorldX(sx);
         const wy = this.toWorldY(sy);
-        const next = clamp(this.scale * factor, this.minScale, this.maxScale);
-        if (next === this.scale) return false;
-        this.scale = next;
+        this.scale = clamp(this.scale * factor, this.minScale, this.maxScale);
         // Re-pin: world point (wx, wy) must land back on (sx, sy).
         this.x = wx - sx / this.scale;
         this.y = wy - sy / this.scale;
-        return true;
       }
 
       /** Centre the viewport on a world rect and scale it to fit, with padding. */
-      fitTo(rect, padding = 40) {
+      fitTo(rect, padding) {
         const w = Math.max(1, rect.x1 - rect.x0);
         const h = Math.max(1, rect.y1 - rect.y0);
         const sx = (this.width - padding * 2) / w;
@@ -1166,7 +1132,7 @@
 
     function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
 
-    module.exports = { Viewport, clamp };
+    module.exports = { Viewport, MAX_SCALE, clamp };
 
   });
 
@@ -1250,48 +1216,48 @@
      * @returns {{clips, minFontScale, worstOverflow, failed, maxZoom}}
      */
     function fillDay(day, clips) {
-      day.children = [];
+      const hours = new Map();
       for (const clip of clips) {
-        const d = toDate(clip.created_at);
-        const t = timeParts(clip, d);
-        const h = child(day, "h" + t.hour, hourLabel(t.hour), DEPTH.HOUR, t, t.hour);
-        h.children.push(clipLeaf(clip, d, t, h));
+        let h = hours.get(clip.hour);
+        if (!h) hours.set(clip.hour, (h = hourNode(day, clip.hour)));
+        h.children.push(clipLeaf(clip, h));
       }
-      delete day._index;
-
-      let weight = 0;
-      for (const h of day.children) { rollUp(h); weight += h.weight; }
-      day.children.sort((a, b) => a.sortKey - b.sortKey);
-      day.weight = weight;
+      day.children = [...hours.values()].sort(bySortKey);
+      for (const h of day.children) rollUp(h);
 
       layoutNode(day);
       return fitStats(day, clips.length);
     }
 
-    /** Remove a day's clips, leaving the calendar cell and its counts. */
-    function emptyDay(day) {
-      day.children = [];
-      day.weight = 0;
+    const bySortKey = (a, b) => a.sortKey - b.sortKey;
+
+    /**
+     * Keys are full paths ("root/y2026/m9/d5/h12"), so the 12 PM of one day is
+     * never confused with the 12 PM of another: with flat "h12" keys the
+     * current-hour marker would light the same hour on every day.
+     */
+    function hourNode(day, hour) {
+      const h = node(day.key + "/h" + hour, hourLabel(hour), DEPTH.HOUR, null, hour, day);
+      h.labelLong = hourLabel(hour) + " – " + hourLabel((hour + 1) % 24);
+      return h;
     }
 
-    function clipLeaf(clip, d, t, parent) {
-      const ts = d.getTime() || 0;
+    function clipLeaf(clip, parent) {
+      const when = toDate(clip.created_at);
       const cat = categoryOf(clip);
       const block = blockOf(clip, cat);
 
-      const leaf = node("c" + clip.id, clip.title || cat.label, DEPTH.CLIP, t, ts, parent);
+      const leaf = node("c" + clip.id, clip.title || cat.label, DEPTH.CLIP, null, when.getTime(), parent);
       leaf.clip = clip;
-      leaf.ts = ts;
-      leaf.timeLabel = clockLabel(d);
+      leaf.timeLabel = clockLabel(when);
       // The same text copied several times that day is one card, at the last time.
       leaf.copiesLabel = clip.copy_times && clip.copy_times.length > 1 ? "×" + clip.copy_times.length : "";
       leaf.cat = cat;
       leaf.block = block.css;
       leaf.blockRgb = block.rgb;
-      leaf.headerText = clip.title || cat.label;
       // How much of the header a far-away card paints as a "filename" dash.
-      leaf.titleFrac = Math.min(1, 0.35 + leaf.headerText.length / 40);
-      leaf.weight = clipWeight(clip, cat);
+      leaf.titleFrac = Math.min(1, 0.35 + leaf.label.length / 40);
+      leaf.weight = clipWeight(clip);
       return leaf;
     }
 
@@ -1319,9 +1285,7 @@
 
     function node(key, label, depth, time, sortKey, parent) {
       return {
-        key, label, labelLong: label, depth, time,
-        sortKey: sortKey || 0,
-        parent: parent || null,
+        key, label, labelLong: label, depth, time, sortKey, parent,
         children: [], weight: 0, count: 0,
         x: 0, y: 0, w: 0, h: 0,
         hdr: 0, pad: 0, gap: 0,
@@ -1330,69 +1294,28 @@
     }
 
     /**
-     * Find-or-create a container. Keys are full paths ("root/y2026/m9/d5/h12"), so
-     * the 12 PM of one day is never confused with the 12 PM of another: with flat
-     * "h12" keys the current-hour marker would light the same hour on every day.
+     * An hour's weight, count, time span, category counts and colour from its
+     * clips, put in CHRONOLOGICAL order -- never size order (see the header).
      */
-    function child(parent, localKey, label, depth, t, sortKey) {
-      if (!parent._index) parent._index = new Map();
-      let c = parent._index.get(localKey);
-      if (!c) {
-        c = node(parent.key + "/" + localKey, label, depth, t, sortKey, parent);
-        c.labelLong = longLabel(depth, t);
-        parent.children.push(c);
-        parent._index.set(localKey, c);
-      }
-      return c;
-    }
-
-    /**
-     * Sum weights, counts, time span, category counts and average colour bottom-up,
-     * and put children in CHRONOLOGICAL order -- never size order (see the header).
-     */
-    function rollUp(n) {
-      if (n.clip) {
-        n.count = 1;
-        n.tsMin = n.tsMax = n.ts;
-        return;
-      }
-
-      let w = 0;
-      let c = 0;
-      let tsMin = Infinity;
-      let tsMax = -Infinity;
+    function rollUp(h) {
+      h.children.sort(bySortKey);
+      h.count = h.children.length;
+      h.tsMin = h.children[0].sortKey;
+      h.tsMax = h.children[h.count - 1].sortKey;
+      h.cats = {};
       let r = 0;
       let g = 0;
       let b = 0;
-      const cats = {};
-
-      for (const kid of n.children) {
-        rollUp(kid);
-        w += kid.weight;
-        c += kid.count;
-        if (kid.tsMin < tsMin) tsMin = kid.tsMin;
-        if (kid.tsMax > tsMax) tsMax = kid.tsMax;
-
-        const rgb = kid.clip ? kid.blockRgb : kid.avgRgb;
-        r += rgb[0] * kid.weight;
-        g += rgb[1] * kid.weight;
-        b += rgb[2] * kid.weight;
-
-        if (kid.clip) cats[kid.cat.id] = (cats[kid.cat.id] || 0) + 1;
-        else for (const id in kid.cats) cats[id] = (cats[id] || 0) + kid.cats[id];
+      for (const c of h.children) {
+        h.weight += c.weight;
+        r += c.blockRgb[0] * c.weight;
+        g += c.blockRgb[1] * c.weight;
+        b += c.blockRgb[2] * c.weight;
+        h.cats[c.cat.id] = (h.cats[c.cat.id] || 0) + 1;
       }
-
-      n.weight = w;
-      n.count = c;
-      n.tsMin = tsMin;
-      n.tsMax = tsMax;
-      n.cats = cats;
-      n.avgRgb = w > 0 ? [r / w, g / w, b / w] : BG.slice();
-      // A container too small to open is painted as the blend of what is inside
-      // it, so even collapsed regions keep the mosaic's colour.
-      n.blockColor = rgbCss(mix(n.avgRgb, BG, 0.12));
-      n.children.sort((a, b2) => a.sortKey - b2.sortKey);
-      delete n._index;
+      // An hour too small to open is painted as the blend of what is inside it, so
+      // even collapsed regions keep the mosaic's colour.
+      h.blockColor = rgbCss(mix([r / h.weight, g / h.weight, b / h.weight], BG, 0.12));
     }
 
     // ── Card size ────────────────────────────────────────────────────────────────
@@ -1407,9 +1330,8 @@
      * megabyte paste compressed to 8x a typical card would need its text drawn at
      * ~1% size, readable only at a zoom level nobody reaches.
      */
-    function clipWeight(clip, cat) {
-      const c = cat || categoryOf(clip);
-      if (clip.type === "image" || c.id === "image") return BASE_AREA * IMAGE_FACTOR;
+    function clipWeight(clip) {
+      if (clip.type === "image") return BASE_AREA * IMAGE_FACTOR;
 
       const len = Math.max(1, (clip.content || "").length);
       const factor = Math.min(MAX_FACTOR, Math.max(MIN_FACTOR, Math.sqrt(len / TYPICAL_CHARS)));
@@ -1482,27 +1404,17 @@
       return { x: inner.x, y: inner.y, w, h };
     }
 
-    /** A node's weight for the purpose of sharing space among its siblings. */
-    function lw(n) {
-      return n.lw !== undefined ? n.lw : n.weight;
-    }
-
     /**
-     * Header, padding and gap for a box, proportional to the box itself.
+     * Header, padding and gap for an hour or a card, proportional to the box itself.
      *
      * Labels are small text in the corner of each box, legible once that box
-     * fills your screen, never chrome of a fixed size. Scaling the
-     * header with the box gives the same behaviour -- a year's title is readable at
-     * the full-archive view, an hour's once you have flown to that day -- and it
-     * stays a few percent of the box at every level instead of swamping small ones.
+     * fills your screen, never chrome of a fixed size: an hour's title is readable
+     * once you have flown to its day, and stays a few percent of the box instead of
+     * swamping small ones.
      */
     function chrome(n) {
       const size = Math.sqrt(Math.max(1, n.w * n.h));
-      if (n.depth < 0) {
-        n.hdr = size * 0.004;
-        n.pad = size * 0.004;
-        n.gap = size * 0.004;
-      } else if (!n.clip) {
+      if (!n.clip) {
         n.hdr = Math.max(6, size * 0.024);
         n.pad = n.hdr * 0.28;
         n.gap = n.hdr * 0.22;
@@ -1528,31 +1440,33 @@
      * ORDER-PRESERVING strip treemap.
      *
      * Fills horizontal strips left to right, top to bottom, closing a strip when
-     * adding the next item would make its worst box a worse shape (stripAspect).
+     * adding the next item would make its worst box a worse shape. The WORST box,
+     * not the mean: with the mean, a strip happily absorbs one tiny item as a
+     * 1-unit-wide sliver whenever the average still improves -- measured: hour boxes
+     * 1 x 2,787 world units, their text wrapped at one character per line.
+     *
      * Reading order is exactly array order, which after rollUp() is chronological.
      * Aspect ratios are a little worse than squarify's, which matters little now
      * that cards flow text into multiple columns: a wide strip is a fine card shape.
      */
     function stripLayout(nodes, rect, gap) {
       let total = 0;
-      for (const n of nodes) total += lw(n);
-      if (total <= 0) total = 1;
+      for (const n of nodes) total += n.lw;
 
       const scale = (rect.w * rect.h) / total;
       const width = rect.w;
-      if (width <= 0) return;
 
       // 1. Greedy strips, in order.
       const strips = [];
       let i = 0;
       while (i < nodes.length) {
         let count = 1;
-        let sum = lw(nodes[i]) * scale;
-        let best = stripAspect(nodes, i, count, sum, width, scale);
+        let sum = nodes[i].lw * scale;
+        let best = stripWorst(nodes, i, count, sum, width, scale);
 
         while (i + count < nodes.length) {
-          const nextSum = sum + lw(nodes[i + count]) * scale;
-          const cand = stripAspect(nodes, i, count + 1, nextSum, width, scale);
+          const nextSum = sum + nodes[i + count].lw * scale;
+          const cand = stripWorst(nodes, i, count + 1, nextSum, width, scale);
           if (cand > best) break;
           count++;
           sum = nextSum;
@@ -1590,7 +1504,7 @@
         let x = rect.x;
         for (let k = 0; k < st.count; k++) {
           const n = nodes[st.from + k];
-          const w = (lw(n) * scale / st.sum) * width;
+          const w = (n.lw * scale / st.sum) * width;
           n.x = x + half;
           n.y = y + half;
           n.w = Math.max(0.5, w - gap);
@@ -1603,103 +1517,42 @@
 
     /** Worst (largest) aspect ratio of `count` items starting at `from` in one strip. */
     function stripWorst(nodes, from, count, sum, width, scale) {
-      if (sum <= 0 || width <= 0) return Infinity;
       const h = sum / width;
       let worst = 0;
       for (let k = 0; k < count; k++) {
-        const w = (lw(nodes[from + k]) * scale / sum) * width;
+        const w = (nodes[from + k].lw * scale / sum) * width;
         const r = w > h ? w / h : h / w;
         if (r > worst) worst = r;
       }
       return worst;
     }
 
-    /**
-     * Aspect criterion for growing a strip: the WORST box in it, not the mean.
-     * With the mean, a strip happily absorbs one tiny item as a 1-unit-wide sliver
-     * whenever the average still improves -- measured: hour boxes 1 x 2,787 world
-     * units, their text wrapped at one character per line. Squarified treemaps use
-     * the worst box for exactly this reason.
-     */
-    function stripAspect(nodes, from, count, sum, width, scale) {
-      return stripWorst(nodes, from, count, sum, width, scale);
-    }
-
     // ── Time helpers ─────────────────────────────────────────────────────────────
-    /**
-     * Clip timestamps to a Date. The clips table stores created_at as INTEGER Unix
-     * SECONDS -- passing one straight to `new Date()` dates every clip to 1970.
-     * Anything below 1e12 is seconds (1e12 ms is the year 2001).
-     */
-    function toDate(value) {
-      if (value instanceof Date) return value;
-      if (typeof value === "number") return new Date(value < 1e12 ? value * 1000 : value);
-      const n = Number(value);
-      if (value !== "" && value !== null && value !== undefined && !Number.isNaN(n)) {
-        return new Date(n < 1e12 ? n * 1000 : n);
-      }
-      return new Date(value);
-    }
-
-    function timeParts(clip, d) {
-      if (clip.year != null && clip.month != null && clip.day != null && clip.hour != null) {
-        return { year: clip.year, month: clip.month, day: clip.day, hour: clip.hour };
-      }
-      const date = d || toDate(clip.created_at);
-      return {
-        year: date.getFullYear(),
-        month: date.getMonth() + 1,
-        day: date.getDate(),
-        hour: date.getHours(),
-      };
-    }
+    /** created_at is Unix SECONDS -- passed straight to `new Date()` it dates every clip to 1970. */
+    const toDate = (seconds) => new Date(seconds * 1000);
 
     /** "10:42 PM" -- shown on every clip card so you can see WHEN you copied it. */
-    function clockLabel(v) {
-      const d = toDate(v);
-      if (Number.isNaN(d.getTime())) return "";
-      let h = d.getHours();
-      const suffix = h < 12 ? "AM" : "PM";
-      h = h % 12 === 0 ? 12 : h % 12;
-      return h + ":" + String(d.getMinutes()).padStart(2, "0") + " " + suffix;
+    function clockLabel(date) {
+      const h = date.getHours();
+      return (h % 12 || 12) + ":" + String(date.getMinutes()).padStart(2, "0") + (h < 12 ? " AM" : " PM");
     }
 
     function hourLabel(h) {
-      const base = h % 12 === 0 ? 12 : h % 12;
-      return base + (h < 12 ? " AM" : " PM");
-    }
-
-    function weekday(t) {
-      return new Date(t.year, t.month - 1, t.day).getDay();
-    }
-
-    function dayLabel(t) {
-      return WEEKDAY_SHORT[weekday(t)] + " " + t.day;
-    }
-
-    function longLabel(depth, t) {
-      switch (depth) {
-        case DEPTH.YEAR: return String(t.year);
-        case DEPTH.MONTH: return MONTH_LONG[t.month - 1] + " " + t.year;
-        case DEPTH.DAY: return WEEKDAY_LONG[weekday(t)] + " " + t.day + " " + MONTH_LONG[t.month - 1];
-        case DEPTH.HOUR: return hourLabel(t.hour) + " – " + hourLabel((t.hour + 1) % 24);
-        default: return "";
-      }
+      return (h % 12 || 12) + (h < 12 ? " AM" : " PM");
     }
 
     /** Key of the hour container a Date falls in -- for the current-hour marker. */
-    function hourKey(date) {
-      const d = toDate(date);
+    function hourKey(d) {
       return "root/y" + d.getFullYear() + "/m" + (d.getMonth() + 1) +
              "/d" + d.getDate() + "/h" + d.getHours();
     }
 
     module.exports = {
-      fillDay, emptyDay, node, timeParts,
+      fillDay, node,
       DEPTH, CARD_FONT_PX, CARD_LINE_H, CARD_CHAR_W, COL_GAP,
       BASE_AREA, MIN_FACTOR, MAX_FACTOR, FONT_SCALE_FLOOR, READABLE_PX,
-      MONTH_SHORT, MONTH_LONG, WEEKDAY_SHORT,
-      toDate, clockLabel, dayLabel, longLabel, hourKey,
+      MONTH_SHORT, MONTH_LONG, WEEKDAY_SHORT, WEEKDAY_LONG,
+      toDate, clockLabel, hourKey,
     };
 
   });
@@ -1757,32 +1610,26 @@
 
     // COALESCE(category, type) in getDayCounts can hand back a storage type for a
     // row the backfill has not reached; map those onto canvas categories.
-    const TYPE_TO_CATEGORY = { text: "prose", code: "code", url: "url", image: "image", file: "file" };
+    const TYPE_TO_CATEGORY = { text: "prose", code: "code", url: "url", image: "image" };
 
     const dayId = (year, month, day) => year + "-" + month + "-" + day;
 
     // ── Building ─────────────────────────────────────────────────────────────────
     /**
-     * Calendar for `years` (ascending, contiguous or not). Every day node gets
-     * its permanent rect; `root.dayIndex` maps "y-m-d" to it.
+     * Calendar for `years` (ascending, at least one). Every day node gets its
+     * permanent rect; `root.dayIndex` maps "y-m-d" to it.
      * @param {number[]} years
      * @param {{today?: Date}} [opts]
      */
     function buildCalendar(years, { today = new Date() } = {}) {
       const root = L.node("root", "All clips", -1, null, 0, null);
-      root.labelLong = "All clips";
-      root.fixed = true;
       root.dayIndex = new Map();
-      root.years = years.slice();
+      root.years = years;
 
-      let x0 = Infinity;
-      let x1 = -Infinity;
       for (const year of years) {
         const yr = L.node("root/y" + year, String(year), L.DEPTH.YEAR, { year }, year, root);
         place(yr, (year - EPOCH_YEAR) * YEAR_STRIDE, 0, YEAR_W, YEAR_H, YEAR_HDR, YEAR_PAD, MONTH_GAP);
         root.children.push(yr);
-        x0 = Math.min(x0, yr.x);
-        x1 = Math.max(x1, yr.x + yr.w);
 
         for (let m = 1; m <= 12; m++) {
           const col = (m - 1) % 4;
@@ -1801,9 +1648,8 @@
           const days = new Date(year, m, 0).getDate();
           for (let d = 1; d <= days; d++) {
             const i = lead + d - 1;
-            const t = { year, month: m, day: d, hour: 0 };
-            const dn = L.node(mo.key + "/d" + d, L.dayLabel(t), L.DEPTH.DAY, t, d, mo);
-            dn.labelLong = L.longLabel(L.DEPTH.DAY, t) + " " + year;
+            const dn = L.node(mo.key + "/d" + d, L.WEEKDAY_SHORT[i % 7] + " " + d, L.DEPTH.DAY, { year, month: m, day: d }, d, mo);
+            dn.labelLong = L.WEEKDAY_LONG[i % 7] + " " + d + " " + mo.labelLong;
             place(dn,
               mo.x + MONTH_PAD + (i % 7) * (DAY_W + DAY_GAP),
               mo.y + MONTH_HDR + WEEK_HDR + Math.floor(i / 7) * (DAY_H + DAY_GAP),
@@ -1816,12 +1662,12 @@
         }
       }
 
-      root.x = Number.isFinite(x0) ? x0 : 0;
-      root.y = 0;
-      root.w = Number.isFinite(x1) ? x1 - root.x : YEAR_W;
+      const last = root.children[root.children.length - 1];
+      root.x = root.children[0].x;
+      root.w = last.x + last.w - root.x;
       root.h = YEAR_H;
       markFuture(root, today);
-      resetCounts(root);
+      applyCounts(root, []);
       return root;
     }
 
@@ -1830,10 +1676,9 @@
      * copied". Called again when the date changes while the app is open, so the
      * new today stops looking like the future at midnight.
      */
-    function markFuture(root, today = new Date()) {
-      const todayMs = startOfDay(today).getTime();
+    function markFuture(root, today) {
       for (const d of root.dayIndex.values()) {
-        d.future = new Date(d.time.year, d.time.month - 1, d.time.day).getTime() > todayMs;
+        d.future = new Date(d.time.year, d.time.month - 1, d.time.day) > today;
       }
     }
 
@@ -1860,11 +1705,6 @@
     }
 
     // ── Counts ───────────────────────────────────────────────────────────────────
-    function resetCounts(root) {
-      for (const day of root.dayIndex.values()) clearCounts(day);
-      rollUpCounts(root);
-    }
-
     function clearCounts(n) {
       n.count = 0;
       n.cats = {};
@@ -1891,15 +1731,12 @@
         const day = root.dayIndex.get(dayId(r.year, r.month, r.day));
         if (!day) continue;
         const cat = CATEGORIES[r.category] ? r.category : TYPE_TO_CATEGORY[r.category] || "code";
-        const n = Number(r.n) || 0;
-        day.count += n;
-        day.cats[cat] = (day.cats[cat] || 0) + n;
-        const t0 = toMs(r.t0);
-        const t1 = toMs(r.t1);
-        if (t0 < day.tsMin) day.tsMin = t0;
-        if (t1 > day.tsMax) day.tsMax = t1;
-        day.version = Math.max(day.version, Number(r.v) || 0, Number(r.dv) || 0);
-        day.timeSum += Number(r.ts) || 0;
+        day.count += r.n;
+        day.cats[cat] = (day.cats[cat] || 0) + r.n;
+        day.tsMin = Math.min(day.tsMin, r.t0 * 1000);
+        day.tsMax = Math.max(day.tsMax, r.t1 * 1000);
+        day.version = Math.max(day.version, r.v, r.dv || 0);
+        day.timeSum += r.ts || 0;
       }
 
       let maxDay = 1;
@@ -1948,7 +1785,7 @@
     function catMix(cats) {
       let r = 0, g = 0, b = 0, n = 0;
       for (const id in cats) {
-        const c = CATEGORIES[id] || CATEGORIES.code;
+        const c = CATEGORIES[id];
         const k = cats[id];
         r += c.blockRgb[0] * k; g += c.blockRgb[1] * k; b += c.blockRgb[2] * k;
         n += k;
@@ -1958,22 +1795,11 @@
 
     // ── Lookup ───────────────────────────────────────────────────────────────────
     function dayNode(root, year, month, day) {
-      return root ? root.dayIndex.get(dayId(year, month, day)) || null : null;
+      return root.dayIndex.get(dayId(year, month, day)) || null;
     }
 
-    function dayOf(root, date) {
-      const d = L.toDate(date);
+    function dayOf(root, d) {
       return dayNode(root, d.getFullYear(), d.getMonth() + 1, d.getDate());
-    }
-
-    function startOfDay(d) {
-      return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    }
-
-    /** Unix seconds (created_at) or ms, to ms. */
-    function toMs(v) {
-      const n = Number(v) || 0;
-      return n < 1e12 ? n * 1000 : n;
     }
 
     module.exports = {
@@ -1995,8 +1821,6 @@
 
     const { CATEGORIES } = require("./classify");
     const { toDate, clockLabel, MONTH_SHORT, CARD_FONT_PX, READABLE_PX } = require("./layout");
-
-    const KIND = ["all", "year", "month", "day", "hour", "clip"];
 
     /** Breadcrumb from the year down to this node. */
     function pathOf(n) {
@@ -2026,25 +1850,20 @@
     }
 
     function describeNode(n) {
-      if (!n) return null;
       const path = pathOf(n);
 
       if (n.clip) {
         const c = n.clip;
         const text = c.content || "";
-        const when = toDate(c.created_at);
         return {
           kind: "clip",
-          id: c.id,
-          type: c.type,
           path,
-          title: n.headerText,
+          title: n.label,
           category: n.cat.label,
           color: n.cat.ink,
-          time: n.timeLabel,
           // Every time it was copied that day, oldest first; empty for once.
-          copies: n.copiesLabel ? c.copy_times.map(clockLabel) : [],
-          when: when.toLocaleString(undefined, {
+          copies: n.copiesLabel ? c.copy_times.map((s) => clockLabel(toDate(s))) : [],
+          when: toDate(c.created_at).toLocaleString(undefined, {
             weekday: "short", day: "numeric", month: "short", year: "numeric",
             hour: "numeric", minute: "2-digit", second: "2-digit",
           }),
@@ -2057,20 +1876,16 @@
         };
       }
 
-      const categories = Object.entries(n.cats || {})
-        .map(([id, count]) => {
-          const cat = CATEGORIES[id] || CATEGORIES.code;
-          return { id, label: cat.label, color: cat.ink, count };
-        })
+      const categories = Object.entries(n.cats)
+        .map(([id, count]) => ({ label: CATEGORIES[id].label, color: CATEGORIES[id].ink, count }))
         .sort((a, b) => b.count - a.count);
 
       return {
-        kind: KIND[n.depth + 1] || "group",
+        kind: "box",
         path,
-        title: n.labelLong || n.label,
+        title: n.labelLong,
         count: n.count,
         span: spanText(n.tsMin, n.tsMax),
-        children: n.children.length,
         categories,
       };
     }
@@ -2104,18 +1919,17 @@
       /**
        * @param {object}   opts
        * @param {function} opts.onReady  called when a decode lands (request a repaint)
-       * @param {function} opts.resolve  (clip, size) -> image URL, or a list of URLs
-       *                                 to try in order (a thumbnail, then the full
-       *                                 picture)
+       * @param {function} opts.resolve  (clip, size) -> image URLs to try in order
+       *                                 (a thumbnail, then the full picture)
        */
       constructor({ onReady, resolve }) {
         this.onReady = onReady;
         this.resolve = resolve;
         this.cache = new LRU({
           maxCost: BUDGET_BYTES,
-          onEvict: (_k, v) => { if (v && v.close) v.close(); }, // release ImageBitmap
+          onEvict: (_k, bmp) => bmp.close(),
         });
-        this.pending = new Map(); // key -> true
+        this.pending = new Set();
         this.failed = new Set();
         this.queue = [];
         this.inflight = 0;
@@ -2146,7 +1960,7 @@
       request(clip, size) {
         const k = this.key(clip.id, size);
         if (this.pending.has(k) || this.failed.has(k)) return;
-        this.pending.set(k, true);
+        this.pending.add(k);
         this.queue.push({ clip, size, key: k });
         this.pump();
       }
@@ -2169,7 +1983,7 @@
       async decode({ clip, size, key }) {
         try {
           let blob = null;
-          for (const src of [].concat(this.resolve(clip, size) || [])) {
+          for (const src of this.resolve(clip, size)) {
             blob = await fetch(src).then((r) => (r.ok ? r.blob() : null), () => null);
             if (blob) break;
           }
@@ -2182,17 +1996,10 @@
           });
 
           this.cache.set(key, bmp, bmp.width * bmp.height * 4);
-          if (this.onReady) this.onReady(clip.id);
+          this.onReady();
         } catch (err) {
           this.failed.add(key);
         }
-      }
-
-      /** Drop everything (workspace switch). */
-      clear() {
-        this.cache.clear();
-        this.queue.length = 0;
-        this.failed.clear();
       }
 
       stats() {
@@ -2227,15 +2034,13 @@
 
     const { LRU } = require("./lru");
 
-    const HAS_OFFSCREEN = typeof OffscreenCanvas !== "undefined";
-
     const BUDGET_BYTES = 80 * 1024 * 1024;
 
     class TextureCache {
       constructor() {
         this.cache = new LRU({
           maxCost: BUDGET_BYTES,
-          onEvict: (_k, v) => { if (v && typeof v.close === "function") v.close(); },
+          onEvict: (_k, bmp) => bmp.close(),
         });
         this.sizes = new Map(); // key -> Set of sizes painted, to find a stand-in
         this.made = 0;
@@ -2264,20 +2069,9 @@
 
       /** Paint and cache a texture. `paint(ctx, w, h)` draws into a blank canvas. */
       make(key, size, w, h, paint) {
-        let surface;
-        if (HAS_OFFSCREEN) {
-          surface = new OffscreenCanvas(w, h);
-        } else {
-          surface = document.createElement("canvas");
-          surface.width = w;
-          surface.height = h;
-        }
+        const surface = new OffscreenCanvas(w, h);
         paint(surface.getContext("2d"), w, h);
-
-        // An ImageBitmap is the fastest thing to drawImage; fall back to the canvas.
-        const bmp = HAS_OFFSCREEN && surface.transferToImageBitmap
-          ? surface.transferToImageBitmap()
-          : surface;
+        const bmp = surface.transferToImageBitmap(); // the fastest thing to drawImage
 
         this.cache.set(key + "@" + size, bmp, w * h * 4);
         let set = this.sizes.get(key);
@@ -2285,11 +2079,6 @@
         set.add(size);
         this.made++;
         return bmp;
-      }
-
-      clear() {
-        this.cache.clear();
-        this.sizes.clear();
       }
 
       stats() {
@@ -2333,7 +2122,7 @@
     //     placeholder and the frame loop comes back for them next frame
     // ─────────────────────────────────────────────────────────────────────────────
 
-    const { levelForDepth, thumbBudget } = require("./lod");
+    const { levelInside, thumbBudget } = require("./lod");
     const { wrapLines } = require("./textlayout");
     const { tokenRecord, runsAt } = require("./tokens");
     const L = require("./layout");
@@ -2386,8 +2175,7 @@
         // advance is exactly 0.6em and runs join up.
         const ctx = this.ctx;
         ctx.font = "100px " + FONT_MONO;
-        const adv = ctx.measureText("0").width;
-        this.monoFix = adv > 0 ? 60 / adv : 1;
+        this.monoFix = 60 / ctx.measureText("0").width;
       }
 
       /** Size the backing store for devicePixelRatio; call on resize. */
@@ -2417,13 +2205,11 @@
         ctx.fillRect(0, 0, vp.width, vp.height);
         ctx.textBaseline = "top";
 
-        if (tree) this.drawNode(tree);
+        this.drawNode(tree);
 
-        const framed = tree ? this.framedNode(tree, vp) : null;
-        const level = levelForDepth((framed ? framed.depth : -1) + 1);
+        const level = levelInside(this.framedNode(tree, vp).depth);
         this.stats.level = level.id;
         this.stats.zoomLabel = level.label;
-        this.stats.scale = vp.scale;
         this.stats.needsMore = this.texStarved;
         this.stats.ms = performance.now() - t0;
         return this.stats;
@@ -2431,14 +2217,11 @@
 
       drawNode(n) {
         const v = this.view;
-        if (n.x > v.x1 || n.y > v.y1 || n.x + n.w < v.x0 || n.y + n.h < v.y0) {
-          this.stats.culled++;
-          return;
-        }
+        if (n.x > v.x1 || n.y > v.y1 || n.x + n.w < v.x0 || n.y + n.h < v.y0) return;
         const s = this.vp.scale;
         const sw = n.w * s;
         const sh = n.h * s;
-        if (sw * sh < 0.2) { this.stats.culled++; return; }
+        if (sw * sh < 0.2) return;
 
         const sx = (n.x - this.vp.x) * s;
         const sy = (n.y - this.vp.y) * s;
@@ -2455,14 +2238,12 @@
         if (sw < RECURSE_MIN_PX || sh < RECURSE_MIN_PX) {
           ctx.fillStyle = n.blockColor || this.theme.container[d];
           ctx.fillRect(sx, sy, sw, sh);
-          this.stats.collapsed++;
           return;
         }
 
         if (n.depth >= 0) {
           ctx.fillStyle = this.theme.container[d];
           ctx.fillRect(sx, sy, sw, sh);
-          this.stats.boxes++;
         }
 
         for (const kid of n.children) this.drawNode(kid);
@@ -2477,7 +2258,7 @@
         }
 
         // The current hour stays marked.
-        if (this.nowKey && n.key === this.nowKey && sw > 4 && sh > 4) {
+        if (n.key === this.nowKey && sw > 4 && sh > 4) {
           ctx.strokeStyle = this.theme.now;
           ctx.lineWidth = 2;
           ctx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
@@ -2521,7 +2302,7 @@
         ctx.fillStyle = fill;
         ctx.fillRect(sx, sy, sw, sh);
         this.stats.days++;
-        if (sw < RECURSE_MIN_PX || sh < RECURSE_MIN_PX) { this.stats.collapsed++; return; }
+        if (sw < RECURSE_MIN_PX || sh < RECURSE_MIN_PX) return;
 
         if (open) for (const kid of n.children) this.drawNode(kid);
 
@@ -2603,7 +2384,6 @@
             }
           }
           ctx.restore();
-          this.stats.labels++;
           return;
         }
 
@@ -2632,7 +2412,6 @@
           ctx.fillText(c, sx + sw - Math.max(3, sw * 0.08) - ctx.measureText(c).width, sy + sh - Math.max(2, sh * 0.06));
         }
         ctx.restore();
-        this.stats.labels++;
       }
 
       drawContainerLabel(n, sx, sy, sw) {
@@ -2654,7 +2433,7 @@
 
         ctx.font = "600 " + fontPx.toFixed(1) + "px " + FONT_SANS;
         ctx.fillStyle = this.theme.label;
-        const label = n.labelLong || n.label;
+        const label = n.labelLong;
         ctx.fillText(label, sx + padPx + 2, cy);
         const labelW = ctx.measureText(label).width;
 
@@ -2667,7 +2446,6 @@
         }
 
         ctx.restore();
-        this.stats.labels++;
       }
 
       // ── Clip cards ─────────────────────────────────────────────────────────────
@@ -2761,18 +2539,16 @@
 
         // The timestamp wins the space fight: a clipped title is a small loss, a
         // missing time defeats the point of a time canvas.
-        if (n.timeLabel) {
-          const tw = ctx.measureText(n.timeLabel).width;
-          if (tw + px < room) {
-            ctx.fillStyle = this.theme.time;
-            ctx.fillText(n.timeLabel, sx + sw - padPx - tw, cy);
-            room -= tw + px * 0.8;
-            const cw = n.copiesLabel ? ctx.measureText(n.copiesLabel).width : 0;
-            if (cw && cw + px < room) {
-              ctx.fillStyle = cat.ink;
-              ctx.fillText(n.copiesLabel, sx + padPx + room - cw, cy);
-              room -= cw + px * 0.8;
-            }
+        const tw = ctx.measureText(n.timeLabel).width;
+        if (tw + px < room) {
+          ctx.fillStyle = this.theme.time;
+          ctx.fillText(n.timeLabel, sx + sw - padPx - tw, cy);
+          room -= tw + px * 0.8;
+          const cw = ctx.measureText(n.copiesLabel).width;
+          if (cw && cw + px < room) {
+            ctx.fillStyle = cat.ink;
+            ctx.fillText(n.copiesLabel, sx + padPx + room - cw, cy);
+            room -= cw + px * 0.8;
           }
         }
         if (room > px) {
@@ -2780,20 +2556,19 @@
           ctx.rect(sx + padPx, sy, room, bandH);
           ctx.clip();
           ctx.fillStyle = cat.ink;
-          ctx.fillText(n.headerText, sx + padPx, cy);
+          ctx.fillText(n.label, sx + padPx, cy);
         }
         ctx.restore();
-        this.stats.labels++;
       }
 
       drawImageBody(n, bx, by, bw, bh) {
         const ctx = this.ctx;
-        if (!this.images || bw < 10 || bh < 10) {
+        if (bw < 10 || bh < 10) {
           ctx.fillStyle = n.cat.faint;
           ctx.fillRect(bx, by, bw, bh);
           return;
         }
-        const bmp = this.images.get(n.clip, thumbBudget({ w: n.body.w, h: n.body.h }, this.vp.scale));
+        const bmp = this.images.get(n.clip, thumbBudget(n.body, this.vp.scale));
         if (!bmp) {
           ctx.fillStyle = n.cat.faint;
           ctx.fillRect(bx, by, bw, bh);
@@ -2810,7 +2585,7 @@
 
       drawTextBody(n, bx, by, bw, bh) {
         const f = n.fit;
-        if (!f || bw < 1 || bh < 1) return;
+        if (bw < 1 || bh < 1) return;
         const k = f.scale * this.vp.scale; // screen px per unit of base font
         if (L.CARD_LINE_H * k >= DIRECT_LINE_PX) this.drawTextDirect(n, bx, by, bw, bh, k);
         else this.drawTextTexture(n, bx, by, bw, bh);
@@ -2913,12 +2688,6 @@
       /** Distance 2: the card's text as one pre-painted bitmap. */
       drawTextTexture(n, bx, by, bw, bh) {
         const ctx = this.ctx;
-        if (!this.textures) {
-          ctx.fillStyle = n.cat.faint;
-          ctx.fillRect(bx, by, bw, bh);
-          return;
-        }
-
         // Sizes step by sqrt(2), not 2. Power-of-two sizes oversample by up to 2x,
         // and shrinking a texture of 1px dashes by half smears them into grey.
         let tw = Math.min(TEX_MAX, texStep(Math.max(16, bw)));
@@ -2930,12 +2699,11 @@
 
         // texKey, not key: it changes when the card's day is laid out again, and
         // a texture painted for the card's old shape must not be reused.
-        const key = n.texKey || n.key;
+        const key = n.texKey;
         let bmp = this.textures.get(key, tw);
         if (!bmp) {
           if (performance.now() < this.texDeadline) {
             bmp = this.textures.make(key, tw, tw, th, (tctx, w, h) => this.paintTexture(tctx, n, w, h));
-            this.stats.texturesMade++;
           } else {
             // Out of budget this frame: use any size already painted, and ask the
             // frame loop to come back for the rest.
@@ -3058,10 +2826,8 @@
 
     function emptyStats() {
       return {
-        boxes: 0, days: 0, cards: 0, labels: 0, culled: 0, collapsed: 0,
-        linesDrawn: 0, linesTotal: 0, thumbs: 0, thumbPending: 0,
-        textures: 0, texturesMade: 0, needsMore: false,
-        ms: 0, level: "", zoomLabel: "", scale: 1,
+        days: 0, cards: 0, linesDrawn: 0, linesTotal: 0,
+        thumbs: 0, thumbPending: 0, textures: 0,
       };
     }
 
@@ -3102,9 +2868,9 @@
       /**
        * @param {HTMLCanvasElement} canvas
        * @param {Viewport} vp
-       * @param {object} hooks  { onChange, getTree, pick, onPick, onHover, onFit, onToday }
+       * @param {object} hooks  { onChange, pick, onPick, onHover, onFit, onToday }
        */
-      constructor(canvas, vp, hooks = {}) {
+      constructor(canvas, vp, hooks) {
         this.canvas = canvas;
         this.vp = vp;
         this.hooks = hooks;
@@ -3126,41 +2892,19 @@
 
       bind() {
         const c = this.canvas;
-        this._wheel = (e) => this.onWheel(e);
-        this._down = (e) => this.onDown(e);
-        this._move = (e) => this.onMove(e);
-        this._up = (e) => this.onUp(e);
-        this._leave = () => this.onLeave();
-        this._menu = (e) => { e.preventDefault(); this.flyOut(this.local(e)); };
-        this._key = (e) => this.onKey(e);
-
-        c.addEventListener("wheel", this._wheel, { passive: false });
-        c.addEventListener("pointerdown", this._down);
-        c.addEventListener("pointerleave", this._leave);
-        c.addEventListener("contextmenu", this._menu);
-        window.addEventListener("pointermove", this._move);
-        window.addEventListener("pointerup", this._up);
-        window.addEventListener("keydown", this._key);
-      }
-
-      destroy() {
-        const c = this.canvas;
-        c.removeEventListener("wheel", this._wheel);
-        c.removeEventListener("pointerdown", this._down);
-        c.removeEventListener("pointerleave", this._leave);
-        c.removeEventListener("contextmenu", this._menu);
-        window.removeEventListener("pointermove", this._move);
-        window.removeEventListener("pointerup", this._up);
-        window.removeEventListener("keydown", this._key);
-        this.stopAll();
+        c.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
+        c.addEventListener("pointerdown", (e) => this.onDown(e));
+        c.addEventListener("pointerleave", () => this.onLeave());
+        c.addEventListener("contextmenu", (e) => { e.preventDefault(); this.flyOut(this.local(e)); });
+        window.addEventListener("pointermove", (e) => this.onMove(e));
+        window.addEventListener("pointerup", (e) => this.onUp(e));
+        window.addEventListener("keydown", (e) => this.onKey(e));
       }
 
       local(e) {
         const r = this.canvas.getBoundingClientRect();
         return { x: e.clientX - r.left, y: e.clientY - r.top };
       }
-
-      tree() { return this.hooks.getTree ? this.hooks.getTree() : null; }
 
       // ── Smooth zoom ────────────────────────────────────────────────────────────
       onWheel(e) {
@@ -3211,7 +2955,7 @@
         this.last = this.local(e);
         this.lastT = performance.now();
         this.vel = { x: 0, y: 0 };
-        if (this.canvas.setPointerCapture) this.canvas.setPointerCapture(e.pointerId);
+        this.canvas.setPointerCapture(e.pointerId);
         this.canvas.style.cursor = "grabbing";
       }
 
@@ -3257,7 +3001,7 @@
         this.lastClick = { t: dbl ? 0 : now, x: p.x, y: p.y };
 
         if (dbl && node) this.flyTo(node);
-        else if (this.hooks.onPick) this.hooks.onPick(node, p);
+        else this.hooks.onPick(node);
       }
 
       startInertia() {
@@ -3285,7 +3029,7 @@
       // ── Hover ──────────────────────────────────────────────────────────────────
       /** Coalesced to one pick per frame -- pointermove can fire far faster. */
       scheduleHover() {
-        if (this.hoverRaf != null || !this.hooks.onHover) return;
+        if (this.hoverRaf != null) return;
         this.hoverRaf = requestAnimationFrame(() => {
           this.hoverRaf = null;
           if (this.lastPointer && !this.dragging) this.hooks.onHover(this.pickAt(this.lastPointer));
@@ -3294,19 +3038,19 @@
 
       onLeave() {
         this.lastPointer = null;
-        if (this.hooks.onHover) this.hooks.onHover(null);
+        this.hooks.onHover(null);
       }
 
       // ── Keyboard ───────────────────────────────────────────────────────────────
       onKey(e) {
         const t = e.target;
-        if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+        if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
         if (e.ctrlKey || e.metaKey || e.altKey) return;
 
         const center = { x: this.vp.width / 2, y: this.vp.height / 2 };
         switch (e.key) {
-          case "f": case "F": case "Home": this.fitAll(); break;
-          case "t": case "T": if (this.hooks.onToday) this.hooks.onToday(); break;
+          case "f": case "F": case "Home": this.hooks.onFit(); break;
+          case "t": case "T": this.hooks.onToday(); break;
           case "+": case "=": this.zoomToward(KEY_ZOOM, center); break;
           case "-": case "_": this.zoomToward(1 / KEY_ZOOM, center); break;
           case "ArrowLeft": this.panAnimated(this.vp.width * KEY_PAN, 0); break;
@@ -3326,9 +3070,7 @@
 
       // ── Camera moves ───────────────────────────────────────────────────────────
       pickAt(p) {
-        const tree = this.tree();
-        if (!tree || !this.hooks.pick) return null;
-        return this.hooks.pick(tree, this.vp.toWorldX(p.x), this.vp.toWorldY(p.y));
+        return this.hooks.pick(this.vp.toWorldX(p.x), this.vp.toWorldY(p.y));
       }
 
       fit(node, padding = 30) {
@@ -3349,8 +3091,6 @@
        * its day; and so on up to the whole archive.
        */
       flyOut(p) {
-        const tree = this.tree();
-        if (!tree) return;
         const at = p || { x: this.vp.width / 2, y: this.vp.height / 2 };
         const W = this.vp.width * 1.02;
         const H = this.vp.height * 1.02;
@@ -3359,14 +3099,7 @@
           if (a.w * this.vp.scale > W || a.h * this.vp.scale > H) { target = a; break; }
         }
         if (target) this.fit(target);
-        else this.fitAll();
-      }
-
-      /** Everything worth seeing -- the owner decides what that is (onFit). */
-      fitAll() {
-        if (this.hooks.onFit) { this.hooks.onFit(); return; }
-        const tree = this.tree();
-        if (tree) this.fit(tree);
+        else this.hooks.onFit();
       }
 
       /**
@@ -3415,7 +3148,7 @@
       }
 
       changed() {
-        if (this.hooks.onChange) this.hooks.onChange();
+        this.hooks.onChange();
         // What is under a still cursor changes when the canvas moves beneath it.
         if (this.lastPointer && !this.dragging) this.scheduleHover();
       }
@@ -3440,10 +3173,8 @@
     // ─────────────────────────────────────────────────────────────────────────────
 
     const { mix, rgbCss, BG } = require("./classify");
+    const { MONTH_SHORT } = require("./layout");
 
-    const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    const WEEKDAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const WHITE = [255, 255, 255];
 
     function mountTimelineStrip(host, tc) {
@@ -3461,7 +3192,7 @@
       host.appendChild(tip);
 
       const ctx = canvas.getContext("2d");
-      let days = [];
+      let days = []; // { node, bar, lit }: a calendar day and its two bar colours
       let maxCount = 1;
       let W = 0;
       let H = 0;
@@ -3469,43 +3200,19 @@
       let hoverIdx = -1;
       let lastSig = "";
 
-      const dayKey = (d) => d.getFullYear() + "-" + d.getMonth() + "-" + d.getDate();
+      const isToday = (node) => node.key === tc.renderer.todayKey;
 
       function rebuild() {
-        days = [];
-        const tree = tc.getTree();
-        const found = [];
-        if (tree) {
-          for (const y of tree.children) {
-            for (const m of y.children) {
-              for (const d of m.children) {
-                if (!d.count) continue;
-                const t = d.time;
-                found.push({ date: new Date(t.year, t.month - 1, t.day), node: d });
-              }
-            }
-          }
-        }
-
-        if (found.length) {
-          found.sort((a, b) => a.date - b.date);
-          const byDay = new Map(found.map((f) => [dayKey(f.date), f.node]));
-          const today = new Date();
-          const lastFound = found[found.length - 1].date;
-          const last = lastFound > today ? lastFound : new Date(today.getFullYear(), today.getMonth(), today.getDate());
-          // setDate steps calendar days, so this is DST-safe.
-          for (let d = new Date(found[0].date); d <= last; d.setDate(d.getDate() + 1)) {
-            const node = byDay.get(dayKey(d)) || null;
-            let bar = null;
-            let lit = null;
-            if (node) {
-              bar = rgbCss(mix(node.avgRgb, BG, 0.1));
-              lit = rgbCss(mix(node.avgRgb, WHITE, 0.35));
-            }
-            days.push({ date: new Date(d), node, count: node ? node.count : 0, bar, lit });
-          }
-        }
-        maxCount = days.reduce((m, d) => Math.max(m, d.count), 1);
+        // Every day of the calendar, in order.
+        const all = [...tc.getTree().dayIndex.values()];
+        const first = all.findIndex((d) => d.count);
+        const last = all.findLastIndex((d) => d.count || isToday(d));
+        days = first < 0 ? [] : all.slice(first, last + 1).map((node) => ({
+          node,
+          bar: rgbCss(mix(node.avgRgb, BG, 0.1)),
+          lit: rgbCss(mix(node.avgRgb, WHITE, 0.35)),
+        }));
+        maxCount = days.reduce((m, d) => Math.max(m, d.node.count), 1);
         draw(true);
       }
 
@@ -3549,7 +3256,7 @@
         for (let i = 0; i < n; i++) {
           const d = days[i];
           const x = i * bw;
-          if (!d.node) {
+          if (!d.node.count) {
             ctx.fillStyle = "#18202a";
             ctx.fillRect(x, base - 1, Math.max(0.5, bw - 0.5), 1);
             continue;
@@ -3562,7 +3269,7 @@
             vLast = i;
           }
           // sqrt, so a one-clip day is still a visible bar next to a 100-clip day.
-          const h = Math.max(2, (Math.sqrt(d.count) / sqrtMax) * span);
+          const h = Math.max(2, (Math.sqrt(nd.count) / sqrtMax) * span);
           const inset = Math.min(1, bw * 0.15);
           ctx.fillStyle = visible ? d.lit : d.bar;
           ctx.fillRect(x + inset, base - h, Math.max(0.8, bw - inset * 2), h);
@@ -3584,21 +3291,20 @@
         ctx.textBaseline = "top";
         let lastLabelX = -1e9;
         for (let i = 0; i < n; i++) {
-          const d = days[i].date;
-          if (i !== 0 && d.getDate() !== 1) continue;
+          const { year, month, day } = days[i].node.time;
+          if (i !== 0 && day !== 1) continue;
           const x = Math.round(i * bw) + 0.5;
           ctx.fillStyle = "#2a3947";
           ctx.fillRect(x, 0, 1, base + 3);
           if (x - lastLabelX > 72) {
             ctx.fillStyle = "#7d93a6";
-            ctx.fillText(MONTH_SHORT[d.getMonth()] + " " + d.getFullYear(), x + 3, base + 3);
+            ctx.fillText(MONTH_SHORT[month - 1] + " " + year, x + 3, base + 3);
             lastLabelX = x;
           }
         }
 
         // Today.
-        const today = new Date();
-        const ti = days.findIndex((d) => dayKey(d.date) === dayKey(today));
+        const ti = days.findIndex((d) => isToday(d.node));
         if (ti >= 0) {
           ctx.fillStyle = "#39d98a";
           ctx.fillRect(ti * bw + bw / 2 - 1, 0, 2, base);
@@ -3621,8 +3327,8 @@
       /** Nearest day that actually has clips, searching outward. */
       function nearestWithClips(i) {
         for (let k = 0; k < days.length; k++) {
-          if (days[i - k] && days[i - k].node) return i - k;
-          if (days[i + k] && days[i + k].node) return i + k;
+          if (days[i - k] && days[i - k].node.count) return i - k;
+          if (days[i + k] && days[i + k].node.count) return i + k;
         }
         return -1;
       }
@@ -3631,10 +3337,9 @@
         const i = idxAt(e);
         if (i !== hoverIdx) { hoverIdx = i; draw(true); }
         if (i < 0) { tip.hidden = true; return; }
-        const d = days[i];
-        tip.textContent = WEEKDAY[d.date.getDay()] + " " + d.date.getDate() + " " +
-          MONTH_SHORT[d.date.getMonth()] + " " + d.date.getFullYear() + "  ·  " +
-          (d.count ? d.count + (d.count === 1 ? " clip" : " clips") : "nothing copied");
+        const { label, time, count } = days[i].node;
+        tip.textContent = label + " " + MONTH_SHORT[time.month - 1] + " " + time.year + "  ·  " +
+          (count ? count + (count === 1 ? " clip" : " clips") : "nothing copied");
         tip.hidden = false;
         const r = host.getBoundingClientRect();
         const x = e.clientX - r.left;
@@ -3657,24 +3362,10 @@
       canvas.addEventListener("mouseleave", onLeave);
       canvas.addEventListener("click", onClick);
 
-      const ro = new ResizeObserver(() => draw(true));
-      ro.observe(host);
-      const offFrame = tc.onFrame(() => draw(false));
-      const offData = tc.onData(() => rebuild());
+      new ResizeObserver(() => draw(true)).observe(host);
+      tc.onFrame(() => draw(false));
+      tc.onData(rebuild);
       rebuild();
-
-      return {
-        destroy() {
-          ro.disconnect();
-          offFrame();
-          offData();
-          canvas.removeEventListener("mousemove", onMove);
-          canvas.removeEventListener("mouseleave", onLeave);
-          canvas.removeEventListener("click", onClick);
-          canvas.remove();
-          tip.remove();
-        },
-      };
     }
 
     module.exports = { mountTimelineStrip };
@@ -3701,12 +3392,12 @@
     // practice: today) are reloaded, and nothing else on the canvas moves.
     // ─────────────────────────────────────────────────────────────────────────────
 
-    const { Viewport } = require("./viewport");
+    const { Viewport, MAX_SCALE } = require("./viewport");
     const { Renderer2D } = require("./renderer2d");
     const { Controls } = require("./controls");
     const { ImageCache } = require("./imagecache");
     const { TextureCache } = require("./texturecache");
-    const { fillDay, emptyDay, hourKey, timeParts, toDate } = require("./layout");
+    const { fillDay, hourKey } = require("./layout");
     const Cal = require("./calendar");
     const { describeNode } = require("./describe");
     const { mountTimelineStrip } = require("./timelinestrip");
@@ -3717,7 +3408,6 @@
     const BATCH_MAX_CLIPS = 4000;    // clips per forDays request (a bigger day still loads alone)
     const MAX_LOADED_CLIPS = 40000;  // beyond this, off-screen days are dropped
     const PUMP_DELAY_MS = 40;
-    const BASE_MAX_ZOOM = 8;
 
     /**
      * @param {HTMLElement} host      container element (sized by CSS)
@@ -3725,10 +3415,10 @@
      * @param {function}    opts.onSelect     (clipOrNull, node) => void
      * @param {function}    opts.onHover      (nodeOrNull) => void
      * @param {function}    opts.onFrame      (stats) => void
-     * @param {function}    opts.resolveImage (clip, size) => URL of a picture at least
-     *                                        `size` px wide, or URLs to try in order
+     * @param {function}    opts.resolveImage (clip, size) => URLs to try, in order, for a
+     *                                        picture at least `size` px wide
      */
-    function mountTimeCanvas(host, opts = {}) {
+    function mountTimeCanvas(host, opts) {
       const canvas = document.createElement("canvas");
       canvas.className = "time-canvas-2d";
       canvas.style.display = "block";
@@ -3736,7 +3426,7 @@
       host.appendChild(canvas);
 
       const vp = new Viewport();
-      const images = new ImageCache({ resolve: opts.resolveImage, onReady: () => invalidate() });
+      const images = new ImageCache({ resolve: opts.resolveImage, onReady: invalidate });
       const textures = new TextureCache();
       const renderer = new Renderer2D(canvas, { imageCache: images, textureCache: textures });
 
@@ -3747,8 +3437,8 @@
       let dirty = true;
       let raf = null;
       let lastStats = null;
-      const frameListeners = new Set();
-      const dataListeners = new Set();
+      const frameListeners = [];
+      const dataListeners = [];
 
       // Loading state.
       const loaded = new Map();   // dayId -> { day, clips, seen, fit }
@@ -3793,8 +3483,7 @@
         invalidate();
       }
 
-      const ro = new ResizeObserver(resize);
-      ro.observe(host);
+      new ResizeObserver(resize).observe(host);
 
       // ── Data ───────────────────────────────────────────────────────────────────
       /**
@@ -3810,20 +3499,18 @@
         countsReady = false;
         unloadAll();
         renderer.selectedKey = null;
-        const ok = await refreshCounts();
-        if (!ok) return false;
+        if (!(await refreshCounts())) return;
         if (view === "today") showToday(false);
         else if (view === "fit") fitAll(false);
-        invalidate();
-        return true;
       }
 
       /**
        * Re-read the counts. Call after anything that changes clips (a capture, an
        * edit, a delete). Only loaded days whose signature changed are reloaded.
+       * @returns {Promise<boolean>} whether the counts are now those of the source
        */
       async function refreshCounts() {
-        if (!source) return false;
+        if (!source) return false; // the date changed before there was one
         const gen = sourceGen;
         let rows;
         try {
@@ -3835,7 +3522,7 @@
         }
         if (gen !== sourceGen) return false;
 
-        const years = Cal.yearsFor(rows || []);
+        const years = Cal.yearsFor(rows);
         if (years.join() !== root.years.join()) {
           // A new year at either end (or a first launch). Existing years keep
           // their places -- they are anchored to the year number -- so only the
@@ -3843,7 +3530,7 @@
           unloadAll();
           root = Cal.buildCalendar(years);
         }
-        Cal.applyCounts(root, rows || []);
+        Cal.applyCounts(root, rows);
         countsReady = true;
 
         // Stale or emptied days: reload if on screen (the pump does), else drop.
@@ -3929,9 +3616,9 @@
             const res = await source.forDays(req);
             if (gen !== sourceGen) return;
             layoutGen++;
-            for (const r of res || []) {
+            for (const r of res) {
               const d = Cal.dayNode(root, r.year, r.month, r.day);
-              if (d) attach(d, r.clips || []);
+              if (d) attach(d, r.clips); // its year may have gone meanwhile
             }
           } catch (err) {
             lastError = err;
@@ -3960,7 +3647,7 @@
         d.loadedSig = d.sig;
         loaded.set(d.dayId, { day: d, clips: clips.length, seen: performance.now(), fit });
         loadedClips += clips.length;
-        raiseMaxZoom(fit.maxZoom);
+        vp.maxScale = Math.max(vp.maxScale, fit.maxZoom);
 
         // The selected clip, copied again: its card moved, so show it as it is now.
         const leaf = selectedClip && findLeafByKey(d, "c" + selectedClip.id);
@@ -3972,19 +3659,16 @@
         if (!entry) return;
         loaded.delete(d.dayId);
         loadedClips -= entry.clips;
-        emptyDay(d);
+        d.children = [];
         d.loaded = false;
         d.loadedSig = null;
-        if (renderer.selectedKey && renderer.selectedKey.startsWith("c")) {
-          // The selection may have been in this day; the card is gone either way.
-          if (!findLeafByKey(root, renderer.selectedKey)) renderer.selectedKey = null;
-        }
+        // The selection may have been in this day.
+        if (renderer.selectedKey && !findLeafByKey(root, renderer.selectedKey)) renderer.selectedKey = null;
       }
 
       function unloadAll() {
         for (const entry of Array.from(loaded.values())) unload(entry.day);
-        loadedClips = 0;
-        vp.maxScale = Math.max(BASE_MAX_ZOOM, vp.scale);
+        vp.maxScale = Math.max(MAX_SCALE, vp.scale);
       }
 
       /** Over budget: drop the days seen longest ago that are not on screen. */
@@ -3998,10 +3682,6 @@
           if (loadedClips <= MAX_LOADED_CLIPS * 0.8) break;
           unload(e.day);
         }
-      }
-
-      function raiseMaxZoom(z) {
-        if (z > vp.maxScale) vp.maxScale = z;
       }
 
       function settleIdle() {
@@ -4036,7 +3716,7 @@
         if (changed) Cal.markFuture(root, now);
         return changed;
       }
-      const nowTimer = setInterval(() => {
+      setInterval(() => {
         const prev = renderer.nowKey;
         if (markNow()) refreshCounts();
         else if (renderer.nowKey !== prev) invalidate();
@@ -4068,12 +3748,11 @@
 
       /**
        * Fly to a clip, loading its day first if needed, and select it. `clip` is
-       * any row with id and created_at (a search result, say).
+       * any clip row (a search result, say).
        * @returns {Promise<object|null>} the clip's node
        */
       async function reveal(clip) {
-        const t = timeParts(clip, toDate(clip.created_at));
-        const d = Cal.dayNode(root, t.year, t.month, t.day);
+        const d = Cal.dayNode(root, clip.year, clip.month, clip.day);
         if (!d) return null;
         if (!d.loaded || d.loadedSig !== d.sig) await loadDays([d]);
         const leaf = findLeafByKey(d, "c" + clip.id);
@@ -4094,9 +3773,8 @@
       // ── Input ──────────────────────────────────────────────────────────────────
       const controls = new Controls(canvas, vp, {
         onChange: invalidate,
-        getTree: () => root,
-        pick: (t, wx, wy) => renderer.pick(t, wx, wy),
-        onPick: (node) => select(node),
+        pick: (wx, wy) => renderer.pick(root, wx, wy),
+        onPick: select,
         onHover: (node) => {
           const key = node ? node.key : null;
           if (key !== renderer.hoverKey) {
@@ -4105,8 +3783,8 @@
           }
           if (opts.onHover) opts.onHover(node);
         },
-        onFit: () => fitAll(true),
-        onToday: () => showToday(true),
+        onFit: fitAll,
+        onToday: showToday,
       });
 
       markNow();
@@ -4132,28 +3810,16 @@
         /** The box that currently frames the view -- "where am I". */
         framed: () => renderer.framedNode(root, vp),
         describe: describeNode,
-        /** Subscribe to every drawn frame. Returns an unsubscribe function. */
-        onFrame(fn) { frameListeners.add(fn); return () => frameListeners.delete(fn); },
-        /** Subscribe to data changes (new counts). Returns an unsubscribe function. */
-        onData(fn) { dataListeners.add(fn); return () => dataListeners.delete(fn); },
+        /** Subscribe to every drawn frame. */
+        onFrame: (fn) => { frameListeners.push(fn); },
+        /** Subscribe to data changes (new counts). */
+        onData: (fn) => { dataListeners.push(fn); },
         stats: () => ({
           frame: lastStats,
           loaded: loadedSummary(),
           images: images.stats(), textures: textures.stats(),
           error: lastError ? String(lastError.message || lastError) : null,
         }),
-        destroy() {
-          ro.disconnect();
-          clearInterval(nowTimer);
-          clearTimeout(pumpTimer);
-          controls.destroy();
-          images.clear();
-          textures.clear();
-          if (raf != null) cancelAnimationFrame(raf);
-          frameListeners.clear();
-          dataListeners.clear();
-          canvas.remove();
-        },
       };
 
       /** What is loaded, and how well its text fits, over the loaded days. */
@@ -4188,29 +3854,27 @@
      */
     function memorySource(clips) {
       const byDay = new Map();
-      for (const clip of clips || []) {
-        const t = timeParts(clip, toDate(clip.created_at));
-        const id = Cal.dayId(t.year, t.month, t.day);
+      for (const clip of clips) {
+        const id = Cal.dayId(clip.year, clip.month, clip.day);
         let list = byDay.get(id);
         if (!list) byDay.set(id, (list = []));
         list.push(clip);
       }
-      const secs = (c) => Math.floor(toDate(c.created_at).getTime() / 1000);
-      for (const list of byDay.values()) list.sort((a, b) => secs(a) - secs(b) || a.id - b.id);
+      for (const list of byDay.values()) list.sort((a, b) => a.created_at - b.created_at || a.id - b.id);
 
       return {
         async dayCounts() {
           const rows = [];
           for (const list of byDay.values()) {
-            const t = timeParts(list[0], toDate(list[0].created_at));
+            const { year, month, day } = list[0];
             const per = new Map();
             for (const c of list) {
-              const cat = c.category || categoryOf(c).id;
-              let r = per.get(cat);
-              if (!r) per.set(cat, (r = { year: t.year, month: t.month, day: t.day, category: cat, n: 0, t0: Infinity, t1: 0, v: 0, dv: 0 }));
+              const category = categoryOf(c).id;
+              let r = per.get(category);
+              if (!r) per.set(category, (r = { year, month, day, category, n: 0, t0: Infinity, t1: 0, v: 0 }));
               r.n++;
-              r.t0 = Math.min(r.t0, secs(c));
-              r.t1 = Math.max(r.t1, secs(c));
+              r.t0 = Math.min(r.t0, c.created_at);
+              r.t1 = Math.max(r.t1, c.created_at);
             }
             rows.push(...per.values());
           }

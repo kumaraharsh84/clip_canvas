@@ -30,7 +30,6 @@
     render(await api.settings.get());
     api.on("settings:changed", render);
     api.on("capture:changed", (capture) => {
-      if (!state) return;
       state.capture = capture;
       renderCapture();
     });
@@ -41,14 +40,14 @@
     state = s;
     renderHotkey();
     renderCapture();
-    $("autostart").checked = !!s.autoStart;
+    $("autostart").checked = s.autoStart;
 
     const st = s.stats;
     $("stats").textContent =
       `${st.clips.toLocaleString()} ${st.clips === 1 ? "clip" : "clips"}` +
       ` · ${st.images.toLocaleString()} ${st.images === 1 ? "image" : "images"} (${bytes(st.imageBytes)})` +
       ` · database ${bytes(st.dbBytes)}`;
-    $("storage-path").textContent = s.storageDir || "";
+    $("storage-path").textContent = s.storageDir;
     $("log-path").textContent = s.logFile || "not available";
     $("open-log").disabled = !s.logFile;
 
@@ -56,7 +55,6 @@
     $("versions").textContent =
       `Electron ${s.versions.electron} · Chromium ${s.versions.chrome} · Node ${s.versions.node}` +
       (s.dev ? " · development run" : "");
-    $("open-home").hidden = !s.homepage;
   }
 
   function renderHotkey() {
@@ -71,7 +69,7 @@
   }
 
   function renderCapture() {
-    const c = state.capture || {};
+    const c = state.capture;
     $("capture").checked = !c.paused;
     $("capture-error").hidden = !c.error || c.paused;
   }
@@ -191,7 +189,7 @@
   // ── Helpers ────────────────────────────────────────────────────────────────
   function message(text, kind) {
     const m = $("hotkey-msg");
-    m.textContent = text || "";
+    m.textContent = text;
     m.className = "msg" + (kind ? " " + kind : "");
   }
 

@@ -61,7 +61,7 @@ function makeClips(n) {
     const d = new Date(base + rnd() * 90 * 86400000);
     out.push({
       id: i + 1, type, content, title: null,
-      created_at: d.toISOString(),
+      created_at: Math.floor(d.getTime() / 1000),
       year: d.getFullYear(), month: d.getMonth() + 1,
       day: d.getDate(), hour: d.getHours(),
     });
@@ -173,7 +173,7 @@ for (const list of byDay.values()) {
   const per = {};
   for (const c of list) {
     const cat = categoryOf(c).id;
-    const t = Math.floor(new Date(c.created_at).getTime() / 1000);
+    const t = c.created_at;
     const r = per[cat] || (per[cat] = { year: c.year, month: c.month, day: c.day, category: cat, n: 0, t0: t, t1: t, v: 0, dv: 0 });
     r.n++; r.t0 = Math.min(r.t0, t); r.t1 = Math.max(r.t1, t);
   }
@@ -227,7 +227,7 @@ for (const id of byDay.keys()) {
   for (const h of d.children) {
     hoursChecked++;
     const kids = h.children;
-    for (let i = 1; i < kids.length; i++) if (kids[i].ts < kids[i - 1].ts) outOfOrder++;
+    for (let i = 1; i < kids.length; i++) if (kids[i].clip.created_at < kids[i - 1].clip.created_at) outOfOrder++;
     for (let i = 1; i < kids.length; i++) if (kids[i].clip.type !== kids[i - 1].clip.type) { interleaved++; break; }
   }
 }
@@ -320,7 +320,7 @@ const busiest = [...byDay.entries()].sort((a, b) => b[1].length - a[1].length)[0
 const [bid, blist] = busiest;
 const last = blist[blist.length - 1];
 const extra = { ...last, id: clips.length + 1, content: "one more copy", type: "text",
-                created_at: new Date(new Date(last.created_at).getTime() + 60000).toISOString() };
+                created_at: last.created_at + 60 };
 byDay.get(bid).push(extra);
 const cal2 = Cal.buildCalendar(Cal.yearsFor(rows, new Date(2026, 0, 1)));
 for (const [id, list] of byDay) L.fillDay(cal2.dayIndex.get(id), list);

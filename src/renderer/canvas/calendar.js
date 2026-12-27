@@ -50,32 +50,26 @@ const YEAR_STRIDE = YEAR_W + YEAR_GAP;
 
 // COALESCE(category, type) in getDayCounts can hand back a storage type for a
 // row the backfill has not reached; map those onto canvas categories.
-const TYPE_TO_CATEGORY = { text: "prose", code: "code", url: "url", image: "image", file: "file" };
+const TYPE_TO_CATEGORY = { text: "prose", code: "code", url: "url", image: "image" };
 
 const dayId = (year, month, day) => year + "-" + month + "-" + day;
 
 // ── Building ─────────────────────────────────────────────────────────────────
 /**
- * Calendar for `years` (ascending, contiguous or not). Every day node gets
- * its permanent rect; `root.dayIndex` maps "y-m-d" to it.
+ * Calendar for `years` (ascending, at least one). Every day node gets its
+ * permanent rect; `root.dayIndex` maps "y-m-d" to it.
  * @param {number[]} years
  * @param {{today?: Date}} [opts]
  */
 function buildCalendar(years, { today = new Date() } = {}) {
   const root = L.node("root", "All clips", -1, null, 0, null);
-  root.labelLong = "All clips";
-  root.fixed = true;
   root.dayIndex = new Map();
-  root.years = years.slice();
+  root.years = years;
 
-  let x0 = Infinity;
-  let x1 = -Infinity;
   for (const year of years) {
     const yr = L.node("root/y" + year, String(year), L.DEPTH.YEAR, { year }, year, root);
     place(yr, (year - EPOCH_YEAR) * YEAR_STRIDE, 0, YEAR_W, YEAR_H, YEAR_HDR, YEAR_PAD, MONTH_GAP);
     root.children.push(yr);
-    x0 = Math.min(x0, yr.x);
-    x1 = Math.max(x1, yr.x + yr.w);
 
     for (let m = 1; m <= 12; m++) {
       const col = (m - 1) % 4;
@@ -94,9 +88,8 @@ function buildCalendar(years, { today = new Date() } = {}) {
       const days = new Date(year, m, 0).getDate();
       for (let d = 1; d <= days; d++) {
         const i = lead + d - 1;
-        const t = { year, month: m, day: d, hour: 0 };
-        const dn = L.node(mo.key + "/d" + d, L.dayLabel(t), L.DEPTH.DAY, t, d, mo);
-        dn.labelLong = L.longLabel(L.DEPTH.DAY, t) + " " + year;
+        const dn = L.node(mo.key + "/d" + d, L.WEEKDAY_SHORT[i % 7] + " " + d, L.DEPTH.DAY, { year, month: m, day: d }, d, mo);
+        dn.labelLong = L.WEEKDAY_LONG[i % 7] + " " + d + " " + mo.labelLong;
         place(dn,
           mo.x + MONTH_PAD + (i % 7) * (DAY_W + DAY_GAP),
           mo.y + MONTH_HDR + WEEK_HDR + Math.floor(i / 7) * (DAY_H + DAY_GAP),
@@ -109,12 +102,12 @@ function buildCalendar(years, { today = new Date() } = {}) {
     }
   }
 
-  root.x = Number.isFinite(x0) ? x0 : 0;
-  root.y = 0;
-  root.w = Number.isFinite(x1) ? x1 - root.x : YEAR_W;
+  const last = root.children[root.children.length - 1];
+  root.x = root.children[0].x;
+  root.w = last.x + last.w - root.x;
   root.h = YEAR_H;
   markFuture(root, today);
-  resetCounts(root);
+  applyCounts(root, []);
   return root;
 }
 
@@ -123,10 +116,9 @@ function buildCalendar(years, { today = new Date() } = {}) {
  * copied". Called again when the date changes while the app is open, so the
  * new today stops looking like the future at midnight.
  */
-function markFuture(root, today = new Date()) {
-  const todayMs = startOfDay(today).getTime();
+function markFuture(root, today) {
   for (const d of root.dayIndex.values()) {
-    d.future = new Date(d.time.year, d.time.month - 1, d.time.day).getTime() > todayMs;
+    d.future = new Date(d.time.year, d.time.month - 1, d.time.day) > today;
   }
 }
 
@@ -153,11 +145,6 @@ function yearsFor(rows, today = new Date()) {
 }
 
 // ── Counts ───────────────────────────────────────────────────────────────────
-function resetCounts(root) {
-  for (const day of root.dayIndex.values()) clearCounts(day);
-  rollUpCounts(root);
-}
-
 function clearCounts(n) {
   n.count = 0;
   n.cats = {};
@@ -184,15 +171,12 @@ function applyCounts(root, rows) {
     const day = root.dayIndex.get(dayId(r.year, r.month, r.day));
     if (!day) continue;
     const cat = CATEGORIES[r.category] ? r.category : TYPE_TO_CATEGORY[r.category] || "code";
-    const n = Number(r.n) || 0;
-    day.count += n;
-    day.cats[cat] = (day.cats[cat] || 0) + n;
-    const t0 = toMs(r.t0);
-    const t1 = toMs(r.t1);
-    if (t0 < day.tsMin) day.tsMin = t0;
-    if (t1 > day.tsMax) day.tsMax = t1;
-    day.version = Math.max(day.version, Number(r.v) || 0, Number(r.dv) || 0);
-    day.timeSum += Number(r.ts) || 0;
+    day.count += r.n;
+    day.cats[cat] = (day.cats[cat] || 0) + r.n;
+    day.tsMin = Math.min(day.tsMin, r.t0 * 1000);
+    day.tsMax = Math.max(day.tsMax, r.t1 * 1000);
+    day.version = Math.max(day.version, r.v, r.dv || 0);
+    day.timeSum += r.ts || 0;
   }
 
   let maxDay = 1;
@@ -241,7 +225,7 @@ function rollUpCounts(root) {
 function catMix(cats) {
   let r = 0, g = 0, b = 0, n = 0;
   for (const id in cats) {
-    const c = CATEGORIES[id] || CATEGORIES.code;
+    const c = CATEGORIES[id];
     const k = cats[id];
     r += c.blockRgb[0] * k; g += c.blockRgb[1] * k; b += c.blockRgb[2] * k;
     n += k;
@@ -251,22 +235,11 @@ function catMix(cats) {
 
 // ── Lookup ───────────────────────────────────────────────────────────────────
 function dayNode(root, year, month, day) {
-  return root ? root.dayIndex.get(dayId(year, month, day)) || null : null;
+  return root.dayIndex.get(dayId(year, month, day)) || null;
 }
 
-function dayOf(root, date) {
-  const d = L.toDate(date);
+function dayOf(root, d) {
   return dayNode(root, d.getFullYear(), d.getMonth() + 1, d.getDate());
-}
-
-function startOfDay(d) {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-}
-
-/** Unix seconds (created_at) or ms, to ms. */
-function toMs(v) {
-  const n = Number(v) || 0;
-  return n < 1e12 ? n * 1000 : n;
 }
 
 module.exports = {

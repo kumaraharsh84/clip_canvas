@@ -22,18 +22,17 @@ class ImageCache {
   /**
    * @param {object}   opts
    * @param {function} opts.onReady  called when a decode lands (request a repaint)
-   * @param {function} opts.resolve  (clip, size) -> image URL, or a list of URLs
-   *                                 to try in order (a thumbnail, then the full
-   *                                 picture)
+   * @param {function} opts.resolve  (clip, size) -> image URLs to try in order
+   *                                 (a thumbnail, then the full picture)
    */
   constructor({ onReady, resolve }) {
     this.onReady = onReady;
     this.resolve = resolve;
     this.cache = new LRU({
       maxCost: BUDGET_BYTES,
-      onEvict: (_k, v) => { if (v && v.close) v.close(); }, // release ImageBitmap
+      onEvict: (_k, bmp) => bmp.close(),
     });
-    this.pending = new Map(); // key -> true
+    this.pending = new Set();
     this.failed = new Set();
     this.queue = [];
     this.inflight = 0;
@@ -64,7 +63,7 @@ class ImageCache {
   request(clip, size) {
     const k = this.key(clip.id, size);
     if (this.pending.has(k) || this.failed.has(k)) return;
-    this.pending.set(k, true);
+    this.pending.add(k);
     this.queue.push({ clip, size, key: k });
     this.pump();
   }
@@ -87,7 +86,7 @@ class ImageCache {
   async decode({ clip, size, key }) {
     try {
       let blob = null;
-      for (const src of [].concat(this.resolve(clip, size) || [])) {
+      for (const src of this.resolve(clip, size)) {
         blob = await fetch(src).then((r) => (r.ok ? r.blob() : null), () => null);
         if (blob) break;
       }
@@ -100,17 +99,10 @@ class ImageCache {
       });
 
       this.cache.set(key, bmp, bmp.width * bmp.height * 4);
-      if (this.onReady) this.onReady(clip.id);
+      this.onReady();
     } catch (err) {
       this.failed.add(key);
     }
-  }
-
-  /** Drop everything (workspace switch). */
-  clear() {
-    this.cache.clear();
-    this.queue.length = 0;
-    this.failed.clear();
   }
 
   stats() {

@@ -101,8 +101,6 @@
 (function () {
   const { mountTimeCanvas, mountTimelineStrip } = window.ClipCanvasTimeCanvas;
   const $ = (id) => document.getElementById(id);
-  let tc = null;
-  let strip = null;
   let hovered = null;
   let infoRaf = null;
 
@@ -125,8 +123,7 @@
   }
 
   function renderInfo() {
-    const d = tc.describe(hovered || tc.framed() || tc.getTree());
-    if (!d) return;
+    const d = tc.describe(hovered || tc.framed());
     $("info-path").textContent = d.path.length ? d.path.join(" › ") : "Everything";
     if (d.kind === "clip") {
       $("info-title").replaceChildren(swatch(d.color), " " + d.title);
@@ -149,34 +146,29 @@
   }
 
   function renderLegend() {
-    const cats = tc.getTree().cats || {};
-    if (!Object.keys(cats).length) return;
+    const { cats } = tc.getTree();
     $("legend").replaceChildren(...Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([id, n]) =>
       el("span", "", swatch(tc.categoryById[id].ink), `${tc.categoryById[id].label} ${n}`)));
   }
 
+  const tc = mountTimeCanvas($("host"), {
+    onHover: (node) => { hovered = node; scheduleInfo(); },
+    onFrame: (s) => {
+      if (!hovered) scheduleInfo();
+      $("hud").textContent = `draw ${s.ms.toFixed(1)} ms · ${s.level} ${s.zoomLabel} · ` +
+        `${s.cards} cards · ${s.loadedDays} days loaded · lines ${s.linesDrawn}/${s.linesTotal}`;
+    },
+    resolveImage: (clip) => [clip.content],   // mock images are data URLs
+  });
+  mountTimelineStrip($("timeline"), tc);
+  tc.onData(renderLegend);
+  window.__tc = tc; // for headless checks
+
   async function build() {
     const n = Number($("count").value);
-    if (strip) strip.destroy();
-    if (tc) tc.destroy();
-
     const t0 = performance.now();
     const clips = window.makeMockClips(n);
     const genMs = performance.now() - t0;
-
-    tc = mountTimeCanvas($("host"), {
-      onHover: (node) => { hovered = node; scheduleInfo(); },
-      onFrame: (s) => {
-        if (!hovered) scheduleInfo();
-        $("hud").textContent = `draw ${s.ms.toFixed(1)} ms · ${s.level} ${s.zoomLabel} · ` +
-          `${s.cards} cards · ${s.loadedDays} days loaded · lines ${s.linesDrawn}/${s.linesTotal}`;
-      },
-      resolveImage: (clip) => clip.content,   // mock images are data URLs
-    });
-    strip = mountTimelineStrip($("timeline"), tc);
-
-    tc.onData(renderLegend);
-    window.__tc = tc; // for headless checks
 
     // The same path as the app: counts for the calendar, then the days on
     // screen, laid out as they load.
@@ -193,7 +185,7 @@
   }
 
   $("regen").onclick = build;
-  $("fit").onclick = () => tc && tc.fitAll(true);
+  $("fit").onclick = () => tc.fitAll(true);
   $("count").onchange = build;
   build();
 })();

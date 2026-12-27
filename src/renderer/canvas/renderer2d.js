@@ -29,7 +29,7 @@
 //     placeholder and the frame loop comes back for them next frame
 // ─────────────────────────────────────────────────────────────────────────────
 
-const { levelForDepth, thumbBudget } = require("./lod");
+const { levelInside, thumbBudget } = require("./lod");
 const { wrapLines } = require("./textlayout");
 const { tokenRecord, runsAt } = require("./tokens");
 const L = require("./layout");
@@ -82,8 +82,7 @@ class Renderer2D {
     // advance is exactly 0.6em and runs join up.
     const ctx = this.ctx;
     ctx.font = "100px " + FONT_MONO;
-    const adv = ctx.measureText("0").width;
-    this.monoFix = adv > 0 ? 60 / adv : 1;
+    this.monoFix = 60 / ctx.measureText("0").width;
   }
 
   /** Size the backing store for devicePixelRatio; call on resize. */
@@ -113,13 +112,11 @@ class Renderer2D {
     ctx.fillRect(0, 0, vp.width, vp.height);
     ctx.textBaseline = "top";
 
-    if (tree) this.drawNode(tree);
+    this.drawNode(tree);
 
-    const framed = tree ? this.framedNode(tree, vp) : null;
-    const level = levelForDepth((framed ? framed.depth : -1) + 1);
+    const level = levelInside(this.framedNode(tree, vp).depth);
     this.stats.level = level.id;
     this.stats.zoomLabel = level.label;
-    this.stats.scale = vp.scale;
     this.stats.needsMore = this.texStarved;
     this.stats.ms = performance.now() - t0;
     return this.stats;
@@ -127,14 +124,11 @@ class Renderer2D {
 
   drawNode(n) {
     const v = this.view;
-    if (n.x > v.x1 || n.y > v.y1 || n.x + n.w < v.x0 || n.y + n.h < v.y0) {
-      this.stats.culled++;
-      return;
-    }
+    if (n.x > v.x1 || n.y > v.y1 || n.x + n.w < v.x0 || n.y + n.h < v.y0) return;
     const s = this.vp.scale;
     const sw = n.w * s;
     const sh = n.h * s;
-    if (sw * sh < 0.2) { this.stats.culled++; return; }
+    if (sw * sh < 0.2) return;
 
     const sx = (n.x - this.vp.x) * s;
     const sy = (n.y - this.vp.y) * s;
@@ -151,14 +145,12 @@ class Renderer2D {
     if (sw < RECURSE_MIN_PX || sh < RECURSE_MIN_PX) {
       ctx.fillStyle = n.blockColor || this.theme.container[d];
       ctx.fillRect(sx, sy, sw, sh);
-      this.stats.collapsed++;
       return;
     }
 
     if (n.depth >= 0) {
       ctx.fillStyle = this.theme.container[d];
       ctx.fillRect(sx, sy, sw, sh);
-      this.stats.boxes++;
     }
 
     for (const kid of n.children) this.drawNode(kid);
@@ -173,7 +165,7 @@ class Renderer2D {
     }
 
     // The current hour stays marked.
-    if (this.nowKey && n.key === this.nowKey && sw > 4 && sh > 4) {
+    if (n.key === this.nowKey && sw > 4 && sh > 4) {
       ctx.strokeStyle = this.theme.now;
       ctx.lineWidth = 2;
       ctx.strokeRect(sx + 1, sy + 1, sw - 2, sh - 2);
@@ -217,7 +209,7 @@ class Renderer2D {
     ctx.fillStyle = fill;
     ctx.fillRect(sx, sy, sw, sh);
     this.stats.days++;
-    if (sw < RECURSE_MIN_PX || sh < RECURSE_MIN_PX) { this.stats.collapsed++; return; }
+    if (sw < RECURSE_MIN_PX || sh < RECURSE_MIN_PX) return;
 
     if (open) for (const kid of n.children) this.drawNode(kid);
 
@@ -299,7 +291,6 @@ class Renderer2D {
         }
       }
       ctx.restore();
-      this.stats.labels++;
       return;
     }
 
@@ -328,7 +319,6 @@ class Renderer2D {
       ctx.fillText(c, sx + sw - Math.max(3, sw * 0.08) - ctx.measureText(c).width, sy + sh - Math.max(2, sh * 0.06));
     }
     ctx.restore();
-    this.stats.labels++;
   }
 
   drawContainerLabel(n, sx, sy, sw) {
@@ -350,7 +340,7 @@ class Renderer2D {
 
     ctx.font = "600 " + fontPx.toFixed(1) + "px " + FONT_SANS;
     ctx.fillStyle = this.theme.label;
-    const label = n.labelLong || n.label;
+    const label = n.labelLong;
     ctx.fillText(label, sx + padPx + 2, cy);
     const labelW = ctx.measureText(label).width;
 
@@ -363,7 +353,6 @@ class Renderer2D {
     }
 
     ctx.restore();
-    this.stats.labels++;
   }
 
   // ── Clip cards ─────────────────────────────────────────────────────────────
@@ -457,18 +446,16 @@ class Renderer2D {
 
     // The timestamp wins the space fight: a clipped title is a small loss, a
     // missing time defeats the point of a time canvas.
-    if (n.timeLabel) {
-      const tw = ctx.measureText(n.timeLabel).width;
-      if (tw + px < room) {
-        ctx.fillStyle = this.theme.time;
-        ctx.fillText(n.timeLabel, sx + sw - padPx - tw, cy);
-        room -= tw + px * 0.8;
-        const cw = n.copiesLabel ? ctx.measureText(n.copiesLabel).width : 0;
-        if (cw && cw + px < room) {
-          ctx.fillStyle = cat.ink;
-          ctx.fillText(n.copiesLabel, sx + padPx + room - cw, cy);
-          room -= cw + px * 0.8;
-        }
+    const tw = ctx.measureText(n.timeLabel).width;
+    if (tw + px < room) {
+      ctx.fillStyle = this.theme.time;
+      ctx.fillText(n.timeLabel, sx + sw - padPx - tw, cy);
+      room -= tw + px * 0.8;
+      const cw = ctx.measureText(n.copiesLabel).width;
+      if (cw && cw + px < room) {
+        ctx.fillStyle = cat.ink;
+        ctx.fillText(n.copiesLabel, sx + padPx + room - cw, cy);
+        room -= cw + px * 0.8;
       }
     }
     if (room > px) {
@@ -476,20 +463,19 @@ class Renderer2D {
       ctx.rect(sx + padPx, sy, room, bandH);
       ctx.clip();
       ctx.fillStyle = cat.ink;
-      ctx.fillText(n.headerText, sx + padPx, cy);
+      ctx.fillText(n.label, sx + padPx, cy);
     }
     ctx.restore();
-    this.stats.labels++;
   }
 
   drawImageBody(n, bx, by, bw, bh) {
     const ctx = this.ctx;
-    if (!this.images || bw < 10 || bh < 10) {
+    if (bw < 10 || bh < 10) {
       ctx.fillStyle = n.cat.faint;
       ctx.fillRect(bx, by, bw, bh);
       return;
     }
-    const bmp = this.images.get(n.clip, thumbBudget({ w: n.body.w, h: n.body.h }, this.vp.scale));
+    const bmp = this.images.get(n.clip, thumbBudget(n.body, this.vp.scale));
     if (!bmp) {
       ctx.fillStyle = n.cat.faint;
       ctx.fillRect(bx, by, bw, bh);
@@ -506,7 +492,7 @@ class Renderer2D {
 
   drawTextBody(n, bx, by, bw, bh) {
     const f = n.fit;
-    if (!f || bw < 1 || bh < 1) return;
+    if (bw < 1 || bh < 1) return;
     const k = f.scale * this.vp.scale; // screen px per unit of base font
     if (L.CARD_LINE_H * k >= DIRECT_LINE_PX) this.drawTextDirect(n, bx, by, bw, bh, k);
     else this.drawTextTexture(n, bx, by, bw, bh);
@@ -609,12 +595,6 @@ class Renderer2D {
   /** Distance 2: the card's text as one pre-painted bitmap. */
   drawTextTexture(n, bx, by, bw, bh) {
     const ctx = this.ctx;
-    if (!this.textures) {
-      ctx.fillStyle = n.cat.faint;
-      ctx.fillRect(bx, by, bw, bh);
-      return;
-    }
-
     // Sizes step by sqrt(2), not 2. Power-of-two sizes oversample by up to 2x,
     // and shrinking a texture of 1px dashes by half smears them into grey.
     let tw = Math.min(TEX_MAX, texStep(Math.max(16, bw)));
@@ -626,12 +606,11 @@ class Renderer2D {
 
     // texKey, not key: it changes when the card's day is laid out again, and
     // a texture painted for the card's old shape must not be reused.
-    const key = n.texKey || n.key;
+    const key = n.texKey;
     let bmp = this.textures.get(key, tw);
     if (!bmp) {
       if (performance.now() < this.texDeadline) {
         bmp = this.textures.make(key, tw, tw, th, (tctx, w, h) => this.paintTexture(tctx, n, w, h));
-        this.stats.texturesMade++;
       } else {
         // Out of budget this frame: use any size already painted, and ask the
         // frame loop to come back for the rest.
@@ -754,10 +733,8 @@ function texStep(v) {
 
 function emptyStats() {
   return {
-    boxes: 0, days: 0, cards: 0, labels: 0, culled: 0, collapsed: 0,
-    linesDrawn: 0, linesTotal: 0, thumbs: 0, thumbPending: 0,
-    textures: 0, texturesMade: 0, needsMore: false,
-    ms: 0, level: "", zoomLabel: "", scale: 1,
+    days: 0, cards: 0, linesDrawn: 0, linesTotal: 0,
+    thumbs: 0, thumbPending: 0, textures: 0,
   };
 }
 

@@ -108,7 +108,7 @@ function registerIpc(db, workspaceId, storageDir) {
     capture: { paused, error: false },
     storageDir, logFile: path.join(os.tmpdir(), "clipcanvas.log"),
     stats: { clips: 1200, dbBytes: 5.2e6, imageBytes: 1.24e8, images: 90 },
-    version: "0.0.0-verify", versions: process.versions, homepage: "https://github.com/kumaraharsh84/clip_canvas",
+    version: "0.0.0-verify", versions: process.versions,
   });
 
   const table = ipcHandlers({
@@ -134,8 +134,8 @@ function registerIpc(db, workspaceId, storageDir) {
     setAutoStart: (on) => { autoStart = !!on; },
     captureState: () => ({ paused, error: false }),
     setPaused: (p) => { paused = !!p; },
-    openLog: () => true,
-    openHomepage: () => true,
+    openLog() {},
+    openHomepage() {},
     openSettings() {},
     openStorage() {},
     hideWindow() {},
@@ -347,7 +347,7 @@ const CLIP = `(async () => {
   tc.invalidate();
   await sleep(900);
   const d = tc.describe(target);
-  return { category: d.category, time: d.time, chars: d.chars, lines: d.lines, frame: tc.stats().frame };
+  return { category: d.category, when: d.when, chars: d.chars, lines: d.lines, frame: tc.stats().frame };
 })()`;
 
 // Drive the Settings window as a user would: read it, record a shortcut,
@@ -440,12 +440,8 @@ app.whenReady().then(async () => {
   });
 
   const errors = [];
-  // Warnings and errors. Electron 35+ puts level ("warning"/"error") and
-  // message on the event; older versions passed them as arguments (2 / 3).
-  win.webContents.on("console-message", (e, ...old) => {
-    const level = e.level !== undefined ? e.level : old[0];
-    const message = e.message !== undefined ? e.message : old[1];
-    if (level === "warning" || level === "error" || level >= 2) errors.push(message);
+  win.webContents.on("console-message", (e) => {
+    if (e.level === "warning" || e.level === "error") errors.push(e.message);
   });
   win.webContents.on("preload-error", (_e, p, err) => errors.push("preload: " + err.message));
 
@@ -506,8 +502,7 @@ app.whenReady().then(async () => {
     const now = new Date();
     const todayId = now.getFullYear() + "-" + (now.getMonth() + 1) + "-" + now.getDate();
     const added = db.addClip({
-      type: "text", content: "verify-app: a new copy, " + now.toISOString(),
-      workspace_id: target.id, source: "clipboard", storage_mode: "inline",
+      type: "text", content: "verify-app: a new copy, " + now.toISOString(), workspace_id: target.id,
     });
     win.webContents.send("clip:added", { id: added.id });
     const count = await run(WAIT_COUNT(o.total + 1));
@@ -601,7 +596,7 @@ app.whenReady().then(async () => {
     console.log("\n-- the same text copied again --");
     {
       const text = "verify-app: copied three times, " + now.toISOString();
-      const clip = { type: "text", content: text, workspace_id: target.id, source: "clipboard", storage_mode: "inline" };
+      const clip = { type: "text", content: text, workspace_id: target.id };
       const one = db.addTextCopy(clip);
       // As if the first copies were made earlier: the app ignores a repeat
       // within 3 seconds, and this need not wait for it.
@@ -684,7 +679,7 @@ app.whenReady().then(async () => {
     if (c.error) {
       info(c.error);
     } else {
-      info(`${c.category} copied at ${c.time} · ${c.chars} chars · ${c.lines} lines`);
+      info(`${c.category} copied ${c.when} · ${c.chars} chars · ${c.lines} lines`);
       ok("text drawn as real lines at clip zoom", c.frame.linesDrawn > 0,
          `${c.frame.linesDrawn} lines drawn, ${c.frame.ms.toFixed(1)} ms`);
     }
@@ -785,10 +780,8 @@ app.whenReady().then(async () => {
         offscreen: OSR, backgroundThrottling: false,
       },
     });
-    sw.webContents.on("console-message", (e, ...old) => {
-      const level = e.level !== undefined ? e.level : old[0];
-      const message = e.message !== undefined ? e.message : old[1];
-      if (level === "warning" || level === "error" || level >= 2) errors.push("settings: " + message);
+    sw.webContents.on("console-message", (e) => {
+      if (e.level === "warning" || e.level === "error") errors.push("settings: " + e.message);
     });
     await sw.loadFile(path.join(__dirname, "..", "src", "renderer", "settings.html"));
     const st = await sw.webContents.executeJavaScript(SETTINGS, true);
