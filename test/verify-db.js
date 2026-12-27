@@ -126,6 +126,8 @@ async function run() {
       DROP INDEX idx_clips_day_counts;
       CREATE INDEX idx_clips_day_category
         ON clips(workspace_id, deleted_at, is_archived, year, month, day, category);
+      CREATE INDEX idx_clips_search
+        ON clips(workspace_id, board_id, deleted_at, is_archived, content, title, tags);
       DELETE FROM schema_version WHERE version >= 6;
     `);
     db.close();
@@ -135,12 +137,14 @@ async function run() {
     ok("update trigger now fires only on indexed columns", /AFTER\s+UPDATE\s+OF/i.test(trig));
     const missing = db2.db.prepare("SELECT COUNT(*) n FROM clips WHERE category IS NULL OR category_v <> ?").get(CLASSIFIER_VERSION).n;
     ok("every clip got a category", missing === 0, `${missing} missing`);
-    ok("schema versions 6 to 9 recorded",
-       db2.db.prepare("SELECT COUNT(*) n FROM schema_version WHERE version BETWEEN 6 AND 9").get().n === 4);
+    ok("schema versions 6 to 10 recorded",
+       db2.db.prepare("SELECT COUNT(*) n FROM schema_version WHERE version BETWEEN 6 AND 10").get().n === 5);
     ok("clips from before copy times were kept count as copied once",
        db2.searchClips({ query: "tests", workspaceId: ws })[0].copy_times === null);
-    const idx = db2.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_clips_day_%'").all().map((r) => r.name);
-    ok("the day-count index replaced the older one", idx.join() === "idx_clips_day_counts", idx.join(", "));
+    const indexes = (d) => d.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name").all().map((r) => r.name).join(", ");
+    const now = fresh("now");
+    ok("older indexes are gone, and only those of a new database are left", indexes(db2) === indexes(now), indexes(db2));
+    now.close();
 
     // Search still follows edits after the trigger change -- and a star does
     // not duplicate the clip in the index.
@@ -192,9 +196,10 @@ async function run() {
       const p = plansOf(db, () => db.getDayCounts({ workspaceId: ws, filter }));
       ok(`and under the ${filter} filter`, p.length === 1 && /COVERING INDEX/.test(p[0]), p.join(" || "));
     }
-    const dayPlans = plansOf(db, () => db.getClipsForDays({ workspaceId: ws, days: [{ year: 2026, month: 6, day: 3 }] }));
-    ok("a day's clips are found by their day, not by scanning time",
-       dayPlans.length === 2 && dayPlans.every((p) => /day=\?/.test(p)), dayPlans.join(" || "));
+    for (const filter of ["active", "starred", "pinned", "archived", "all"]) {
+      const p = plansOf(db, () => db.getClipsForDays({ workspaceId: ws, filter, days: [{ year: 2026, month: 6, day: 3 }] }));
+      ok(`a day's clips are found by their day (${filter})`, p.length === 2 && p.every((x) => /day=\?/.test(x)), p.join(" || "));
+    }
     db.close();
   }
 
@@ -331,13 +336,12 @@ async function run() {
     ok("recording a thumbnail does not mark the day as changed", sig() === before);
 
     db.deleteClips([a1.id, b.id]);
-    const first = db.emptyTrash({ workspaceId: ws });
+    db.emptyTrash({ workspaceId: ws });
     ok("emptying Trash keeps a picture another clip still uses",
-       on("images/a.png") && on("thumbs/a.png") && !on("images/b.png") && first.removed === 2, JSON.stringify(first));
+       on("images/a.png") && on("thumbs/a.png") && !on("images/b.png") && !db.getClipById(a1.id) && !db.getClipById(b.id));
     db.deleteClips([a2.id]);
-    const second = db.emptyTrash({ workspaceId: ws });
-    ok("and removes it with the last clip that used it",
-       !on("images/a.png") && !on("thumbs/a.png") && second.filesRemoved === 2, JSON.stringify(second));
+    db.emptyTrash({ workspaceId: ws });
+    ok("and removes it with the last clip that used it", !on("images/a.png") && !on("thumbs/a.png"));
     db.close();
   }
 

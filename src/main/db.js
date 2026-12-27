@@ -33,7 +33,7 @@ const fs = require("fs");
 const Database = require("better-sqlite3");
 const { categorize, CLASSIFIER_VERSION } = require("./classifyText");
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 const SEARCH_LIMIT_MAX = 200;       // results per search
 const SEARCH_RECENT_MATCHES = 1000; // a query matching more clips than this is ranked among its newest
 const DAY_REQUEST_MAX_DAYS = 400;     // days per getClipsForDays call
@@ -165,28 +165,22 @@ class ClipDatabase {
     // seconds, oldest first. NULL: once, at created_at. See addTextCopy().
     addColumn("clips", "copy_times", "TEXT DEFAULT NULL");
 
+    // idx_clips_day_counts holds every column getDayCounts reads, so the counts
+    // never touch the table; its leading columns also find one day's clips.
     db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_boards_workspace ON boards(workspace_id, name);
-      CREATE INDEX IF NOT EXISTS idx_clips_canvas
-        ON clips(workspace_id, board_id, deleted_at, is_archived, is_pinned, created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_clips_starred
-        ON clips(workspace_id, board_id, is_starred, deleted_at, created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_clips_trash
-        ON clips(workspace_id, board_id, deleted_at, created_at DESC);
       CREATE INDEX IF NOT EXISTS idx_clips_storage
         ON clips(workspace_id, deleted_at, type, file_size_bytes, created_at);
-      CREATE INDEX IF NOT EXISTS idx_clips_range_query
-        ON clips(workspace_id, deleted_at, is_archived, created_at, id);
-      CREATE INDEX IF NOT EXISTS idx_clips_time_hierarchy
-        ON clips(workspace_id, deleted_at, is_archived, year, month, day, hour);
       CREATE INDEX IF NOT EXISTS idx_clips_day_counts
         ON clips(workspace_id, deleted_at, is_archived, year, month, day,
                  category, type, created_at, updated_at);
     `);
-    // v7: idx_clips_day_counts holds every column getDayCounts reads, so the
-    // counts never touch the table. It replaces idx_clips_day_category, which
-    // had the same leading columns but not the times.
-    db.exec("DROP INDEX IF EXISTS idx_clips_day_category");
+
+    // Indexes of older versions that no query needs. Each one is written on
+    // every copy, and idx_clips_search holds every clip's text a second time.
+    for (const name of [
+      "idx_boards_workspace", "idx_clips_canvas", "idx_clips_day_category", "idx_clips_range_query",
+      "idx_clips_search", "idx_clips_starred", "idx_clips_time_hierarchy", "idx_clips_trash",
+    ]) db.exec("DROP INDEX IF EXISTS " + name);
 
     // v8: stored images (images.js). Both are partial indexes, so they hold
     // image rows only: one finds a picture already stored by its pixels, the
@@ -352,7 +346,8 @@ class ClipDatabase {
       case "starred": where.push("c.deleted_at IS NULL AND c.is_starred = 1"); break;
       case "pinned": where.push("c.deleted_at IS NULL AND c.is_pinned = 1"); break;
       case "archived": where.push("c.deleted_at IS NULL AND c.is_archived = 1"); break;
-      case "all": where.push("c.deleted_at IS NULL"); break;
+      // Both values spelled out, or the index on days cannot be used past is_archived.
+      case "all": where.push("c.deleted_at IS NULL AND c.is_archived IN (0, 1)"); break;
       default: where.push("c.deleted_at IS NULL AND c.is_archived = 0"); break;
     }
     return { sql: where.length ? "WHERE " + where.join(" AND ") : "", params };
@@ -395,12 +390,9 @@ class ClipDatabase {
     const count = this.db.prepare(
       `SELECT COUNT(*) AS n FROM clips c ${sql} ${sql ? "AND" : "WHERE"} c.year = ? AND c.month = ? AND c.day = ?`
     );
-    // "+c.created_at": sort the day's rows, do not walk an index in time
-    // order. Without the + the planner takes idx_clips_range_query to get the
-    // order for free, and then tests every clip of the workspace for the day.
     const rows = this.db.prepare(`
       SELECT c.* FROM clips c ${sql} ${sql ? "AND" : "WHERE"} c.year = ? AND c.month = ? AND c.day = ?
-       ORDER BY +c.created_at ASC, c.id ASC
+       ORDER BY c.created_at ASC, c.id ASC
        LIMIT ?
     `);
 
@@ -570,8 +562,7 @@ class ClipDatabase {
   /**
    * The card this exact text already has on the calendar day of `date`, or
    * null. Not one in Trash or the archive: those were put away, and a new copy
-   * must show. Runs on every text copy, so it reads that day's clips only; the
-   * "+" keeps the planner from walking the whole history in time order.
+   * must show. Runs on every text copy, so it reads that day's clips only.
    */
   findTextOfDay(workspaceId, type, content, date) {
     if (content == null) return null;
@@ -580,7 +571,7 @@ class ClipDatabase {
        WHERE workspace_id IS ? AND deleted_at IS NULL AND is_archived = 0
          AND year = ? AND month = ? AND day = ?
          AND type = ? AND content = ?
-       ORDER BY +created_at DESC LIMIT 1
+       ORDER BY created_at DESC LIMIT 1
     `).get(workspaceId ?? null, date.getFullYear(), date.getMonth() + 1, date.getDate(), type, content) || null;
   }
 
