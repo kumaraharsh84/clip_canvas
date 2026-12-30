@@ -72,6 +72,7 @@ class ClipDatabase {
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.db.pragma("synchronous = NORMAL");
+    this.db.pragma("secure_delete = ON"); // see eraseClips
 
     this.migrate();
     this.seed();
@@ -198,6 +199,7 @@ class ClipDatabase {
     `);
 
     this.migrateFts();
+    this.eraseFromSearchIndex();
     this.backfillTimeColumns();
     this.backfillCategories();
     this.oneDefaultWorkspace();
@@ -251,6 +253,16 @@ class ClipDatabase {
     `);
     db.exec(FTS_UPDATE_TRIGGER);
     db.exec("INSERT INTO clips_fts(clips_fts) VALUES('rebuild')");
+  }
+
+  /**
+   * Have fts5 take a deleted clip's words out of its index at once. Otherwise
+   * it only notes that they are gone, and they stay readable in the file. The
+   * setting is kept in the index itself, so it is written once.
+   */
+  eraseFromSearchIndex() {
+    const set = this.db.prepare("SELECT v FROM clips_fts_config WHERE k = 'secure-delete'").get();
+    if (!set || !set.v) this.db.exec("INSERT INTO clips_fts(clips_fts, rank) VALUES ('secure-delete', 1)");
   }
 
   /**
@@ -587,18 +599,28 @@ class ClipDatabase {
     `).get(workspaceId);
   }
 
-  /**
-   * Permanently remove trashed rows, then the files only they used. A picture
-   * can belong to several clips (images.js stores identical ones once), so a
-   * file goes only when no remaining clip points at it. Removal is
-   * best-effort: a missing or locked file is left behind, never the row.
-   */
   emptyTrash({ workspaceId }) {
-    const where = "WHERE deleted_at IS NOT NULL AND workspace_id = ?";
+    this.eraseClips("deleted_at IS NOT NULL AND workspace_id = ?", workspaceId);
+  }
+
+  /**
+   * Permanently remove the clips matching `where`, then the files only they
+   * used. A picture can belong to several clips (images.js stores identical
+   * ones once), so a file goes only when no remaining clip points at it.
+   * Removal is best-effort: a missing or locked file is left behind, never the
+   * row.
+   *
+   * SQLite marks the space of a deleted row as free and leaves its text there.
+   * With secure_delete it is overwritten, eraseFromSearchIndex sees to the
+   * search index, and the checkpoint empties the write-ahead log, which holds
+   * the rows as they were written.
+   */
+  eraseClips(where, param) {
     const rows = this.db.prepare(
-      `SELECT asset_path, thumbnail_path, asset_hash FROM clips ${where}`
-    ).all(workspaceId);
-    this.db.prepare(`DELETE FROM clips ${where}`).run(workspaceId);
+      `SELECT asset_path, thumbnail_path, asset_hash FROM clips WHERE ${where}`
+    ).all(param);
+    this.db.prepare(`DELETE FROM clips WHERE ${where}`).run(param);
+    this.db.pragma("wal_checkpoint(TRUNCATE)");
 
     // Clips share a file only when they share its hash, so the index on
     // asset_hash answers "does anyone still use it" without reading the table.
