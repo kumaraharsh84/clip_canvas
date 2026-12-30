@@ -17,6 +17,14 @@ All notable changes to ClipCanvas. The format follows
   Ctrl+click adds one, Ctrl+A takes those on screen. Starred and pinned clips
   are left out of a box and of Ctrl+A.
 - Ctrl+Z, or *Undo* in the bar that follows a delete, brings deleted clips back.
+- Each clip records the program it was copied from, shown in its details.
+- *Never save from*, in Settings: programs whose copies are not saved. It
+  starts with the common password managers.
+- Text that holds a private key, an API key, an access token or a link with a
+  password in it is not saved, and the window says so. Settings can turn this
+  off.
+- *Forget the last 10 minutes*, in the tray menu and in Settings, deletes what
+  was just copied for good. Starred and pinned clips stay.
 
 ### Changed
 
@@ -42,6 +50,7 @@ All notable changes to ClipCanvas. The format follows
 
 ### Fixed
 
+- Text deleted for good no longer stays readable inside the database file.
 - Queries that slowed down as the history grew. Day counts, loading a day,
   the duplicate check, storage figures and broad searches take milliseconds
   at 30,000 clips.

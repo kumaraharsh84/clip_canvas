@@ -108,7 +108,8 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
   so sweeping up a day cannot delete one unnoticed; Ctrl+click still selects
   them. In Trash, the same selection is restored together.
 - **Settings** — change the shortcut (click the keys, press a new
-  combination), pause capture, Start with Windows, see how much is stored,
+  combination), pause capture, choose what is never saved, forget the last
+  10 minutes (also in the tray menu), Start with Windows, see how much is stored,
   and open the storage folder or the log. Changes save as you make them.
 - **Timeline strip** — the days on screen are lit; click a day to fly to it.
 - **Info panel** — where you are, what is under the cursor, and how many clips
@@ -125,7 +126,8 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
   zoomed-out canvas; the same picture copied twice is two clips and one
   file. Text is classified as a link, code or prose and stored in SQLite, as
   one card per text per day. Whatever is already on the clipboard when the app starts is
-  not captured, and neither is anything a password manager marks as private.
+  not captured, and neither is anything a password manager marks as private,
+  copied in a program on the *Never save from* list, or holding a key or token.
   Capture can be paused from the tray or the top bar.
 - **Storage.** [better-sqlite3](https://github.com/WiseLibs/better-sqlite3),
   with additive migrations and an FTS5 search index kept in step by triggers.
@@ -155,7 +157,7 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 | `npm start` | run the app |
 | `npm run dev` | run it with DevTools, and show the window at launch |
 | `npm run build` | build the Windows installer into `dist/` |
-| `npm test` | classification, calendar, layout, clipboard watcher, image-protocol, shortcut and IPC checks, on plain Node |
+| `npm test` | classification, calendar, layout, clipboard watcher, image-protocol, shortcut, privacy and IPC checks, on plain Node |
 | `npm run lint` | ESLint (correctness rules only) |
 | `npm run test:db` | database migration and per-day queries (under Electron) |
 | `npm run verify:app` | check the real app end to end, against a copy of your database, or synthetic clips when there is none |
@@ -180,9 +182,11 @@ src/
     ipc.js             every channel the windows may call, and what answers it
     hotkey.js          the shortcut's defaults and rules
     clipwatch.js       clipboard watcher: change detection, private copies skipped
+    copysource.js      which program a copy came from
+    privacy.js         what is not saved: listed programs, keys and tokens
     images.js          how an image is stored: picture, thumbnail, one file per picture
     log.js             the log file
-    settings.js        small settings file (shortcut, pause, start with Windows)
+    settings.js        small settings file (shortcut, pause, privacy, start with Windows)
     db.js              SQLite data layer
     preload.js         the bridge to the windows: one function per channel
     assetProtocol.js   clip-asset:// -- serves stored images
@@ -230,15 +234,26 @@ The tray menu opens the storage folder and the log.
   network.
 - **Everything you copy is kept until you delete it**: text, links and images.
   Delete moves a clip to Trash, and *Empty trash* removes it and its files for
-  good.
+  good. *Forget the last 10 minutes* does the same at once for what you just
+  copied. Text deleted for good is overwritten in the database file, not only
+  marked as free.
+- **Each clip records the program it was copied from**, by the name of its
+  `.exe`.
 - **Nothing is encrypted.** Whoever can read your Windows user folder can read
   your history.
 - **Never captured:** a copy that an app marks as private, which is what
   password managers do; whatever was on the clipboard when ClipCanvas started;
-  anything copied while capture is paused; files copied in Explorer.
-- **A password copied from an app that does not mark it** is stored like any
-  other text. Pause capture first, from the tray or the pill in the top bar,
-  or delete the clip afterwards and empty Trash.
+  anything copied while capture is paused; files copied in Explorer; anything
+  from a program on the *Never save from* list in Settings, which starts with
+  the common password managers.
+- **Keys and tokens are skipped**: text with a private key, a link with a
+  password in it, or a key in the form GitHub, OpenAI, Anthropic, Google, AWS,
+  Slack, Stripe and others give theirs. The whole text is left out, and the
+  window says so. Settings can turn this off.
+- **An ordinary password looks like any other text.** Copied from an app that
+  does not mark it and is not on the list, it is stored; a password manager
+  that runs inside a browser counts as the browser. Pause capture first, or
+  use *Forget the last 10 minutes* afterwards.
 
 ## Troubleshooting
 
