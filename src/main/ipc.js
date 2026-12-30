@@ -27,7 +27,10 @@
  * @param {function} host.resetHotkey      () => { ok, hotkey, state }
  * @param {function} host.suspendHotkey    (on) => void
  * @param {function} host.setAutoStart     (on) => void
- * @param {function} host.captureState     () => { paused, error }
+ * @param {function} host.setSkipSecrets   (on) => void
+ * @param {function} host.setNeverFrom     (names) => void, the whole list of programs
+ * @param {function} host.chooseNeverFrom  () => void, after a file dialog
+ * @param {function} host.captureState     () => { paused, error, skipped }
  * @param {function} host.setPaused        (paused) => void
  * @param {function} host.openLog          () => void
  * @param {function} host.openHomepage     () => void
@@ -67,6 +70,9 @@ function ipcHandlers(host) {
     "settings:resetHotkey": () => host.resetHotkey(),
     "settings:suspendHotkey": (on) => host.suspendHotkey(on),
     "settings:setAutoStart": (on) => { host.setAutoStart(on); return host.settingsState(); },
+    "settings:setSkipSecrets": (on) => { host.setSkipSecrets(on); return host.settingsState(); },
+    "settings:setNeverFrom": (names) => { host.setNeverFrom(names); return host.settingsState(); },
+    "settings:chooseNeverFrom": async () => { await host.chooseNeverFrom(); return host.settingsState(); },
     "app:openLog": () => host.openLog(),
     "app:openHomepage": () => host.openHomepage(),
     "window:openSettings": () => host.openSettings(),

@@ -50,6 +50,25 @@ h2 {
 .hint { display: block; color: var(--dim); font-size: 12px; margin-top: 3px; line-height: 1.45; }
 .path { display: block; font: 11px var(--mono); color: #5d7287; margin-top: 4px; word-break: break-all; }
 
+/* ── The programs nothing is saved from ─────────────────────────────────────── */
+.row.stacked { flex-direction: column; align-items: stretch; gap: 9px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.chips .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  font-size: 12px;
+}
+.chips .remove { background: none; border: none; color: var(--dim); padding: 0 5px; font-size: 14px; line-height: 1; }
+.chips .remove:hover { color: var(--danger); }
+.chips .none { color: var(--dim); font-size: 12px; font-style: italic; }
+.adders { display: flex; flex-wrap: wrap; gap: 8px; }
+.row.stacked .msg { margin: 0; }
+
 button { padding: 5px 12px; white-space: nowrap; }
 button.link { background: none; border: none; color: var(--accent); padding: 0; }
 button.link:hover { text-decoration: underline; }

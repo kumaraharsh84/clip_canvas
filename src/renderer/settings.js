@@ -1,5 +1,6 @@
 // ─── src/renderer/settings.js ────────────────────────────────────────────────
-// The Settings window: the global shortcut, capture, start-up, storage, about.
+// The Settings window: the global shortcut, capture, privacy, start-up,
+// storage, about.
 //
 // Everything is saved as it changes -- there is no Save button to forget.
 // The window keeps no settings of its own: every change goes to main.js, and
@@ -40,6 +41,7 @@
     state = s;
     renderHotkey();
     renderCapture();
+    renderPrivacy();
     $("autostart").checked = s.autoStart;
 
     const st = s.stats;
@@ -72,6 +74,30 @@
     const c = state.capture;
     $("capture").checked = !c.paused;
     $("capture-error").hidden = !c.error || c.paused;
+  }
+
+  function renderPrivacy() {
+    $("skip-secrets").checked = state.skipSecrets;
+    $("never-msg").hidden = state.knowsPrograms;
+
+    const list = state.neverFrom;
+    $("never").replaceChildren(...(list.length ? list.map((name) => {
+      const remove = el("button", "remove", "×");
+      remove.title = remove.ariaLabel = `Save copies from ${label(name)} again`;
+      remove.addEventListener("click", () => setNeverFrom(state.neverFrom.filter((n) => n !== name)));
+      const chip = el("li", "chip", label(name));
+      chip.append(remove);
+      return chip;
+    }) : [el("li", "none", "No programs")]));
+
+    const listed = new Set(list.map((n) => n.toLowerCase()));
+    const recent = state.recentPrograms.filter((n) => !listed.has(n.toLowerCase()));
+    $("never-recent").replaceChildren(new Option("Add one you copied from…", ""), ...recent.map((n) => new Option(label(n), n)));
+    $("never-recent").disabled = !recent.length;
+  }
+
+  async function setNeverFrom(names) {
+    render(await api.settings.setNeverFrom(names));
   }
 
   /** "Ctrl+Alt+Space" as key caps: <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + ... */
@@ -180,6 +206,14 @@
       render(await api.settings.setAutoStart(e.target.checked));
     });
 
+    $("skip-secrets").addEventListener("change", async (e) => {
+      render(await api.settings.setSkipSecrets(e.target.checked));
+    });
+    $("never-recent").addEventListener("change", (e) => {
+      if (e.target.value) setNeverFrom([...state.neverFrom, e.target.value]);
+    });
+    $("never-choose").addEventListener("click", async () => render(await api.settings.chooseNeverFrom()));
+
     $("open-storage").addEventListener("click", () => api.storage.openFolder());
     $("open-log").addEventListener("click", () => api.app.openLog());
     $("capture-log").addEventListener("click", () => api.app.openLog());
@@ -197,6 +231,11 @@
   function display(accelerator) {
     return String(accelerator || "").split("+").filter(Boolean)
       .map((p) => (p === "Super" ? "Win" : p)).join(" + ");
+  }
+
+  /** Same as programLabel() in src/main/privacy.js. */
+  function label(program) {
+    return program.replace(/\.exe$/i, "");
   }
 
   function bytes(n) {

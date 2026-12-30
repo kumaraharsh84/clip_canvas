@@ -55,6 +55,8 @@
   let hits = [];
   let activeHit = -1;
   let paused = false;
+  let skippedAt = null; // when the last copy left out on purpose was made
+  let notice = "";      // about it, until it has been shown
   let dev = false; // a development run (npm run dev): the readout shows draw timings too
   let hudText = "";
 
@@ -167,7 +169,10 @@
   }
 
   // ── Capture state ──────────────────────────────────────────────────────────
-  /** { paused, error } from main: error means copies cannot be read or saved. */
+  /**
+   * { paused, error, skipped } from main: error means copies cannot be read or
+   * saved; skipped is the last copy left out on purpose, { at, why } or null.
+   */
   function setCaptureUi(s) {
     paused = s.paused;
     const error = !paused && s.error;
@@ -179,6 +184,20 @@
       : paused
         ? "Nothing you copy is being saved. Click to resume."
         : "Everything you copy is saved. Click to pause.";
+    if (s.skipped) {
+      const text = `Copied at ${timeText(s.skipped.at)} and not saved: ${s.skipped.why}.`;
+      el.capture.title += "\n" + text;
+      if (s.skipped.at !== skippedAt) notice = text;
+      skippedAt = s.skipped.at;
+      showNotice();
+    }
+  }
+
+  /** The window is mostly hidden while things are copied: wait until it is seen. */
+  function showNotice() {
+    if (!notice || document.hidden || marks.length) return;
+    showBar(notice, [["Settings", () => api.window.openSettings()]], 10000);
+    notice = "";
   }
 
   // ── Info panel ─────────────────────────────────────────────────────────────
@@ -494,6 +513,7 @@
 
     // A new capture lands on today. Only today's cell is refetched.
     api.on("clip:added", refreshSoon);
+    document.addEventListener("visibilitychange", showNotice);
 
     // The controls hint sits over the canvas's top-left; show it for the first
     // moments only, and get out of the way on first interaction.
@@ -544,6 +564,10 @@
     return new Date(ts * 1000).toLocaleString(undefined, {
       day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit",
     });
+  }
+
+  function timeText(ms) {
+    return new Date(ms).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
   }
 
   function clipsText(n) {

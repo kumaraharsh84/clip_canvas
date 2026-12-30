@@ -64,6 +64,9 @@ const api = {
     resetHotkey: () => safeInvoke("settings:resetHotkey"),
     suspendHotkey: (on) => safeInvoke("settings:suspendHotkey", on),
     setAutoStart: (on) => safeInvoke("settings:setAutoStart", on),
+    setSkipSecrets: (on) => safeInvoke("settings:setSkipSecrets", on),
+    setNeverFrom: (names) => safeInvoke("settings:setNeverFrom", names),
+    chooseNeverFrom: () => safeInvoke("settings:chooseNeverFrom"),
   },
   app: {
     openLog: () => safeInvoke("app:openLog"),

@@ -43,6 +43,32 @@
     </p>
   </section>
 
+  <section aria-labelledby="h-privacy">
+    <h2 id="h-privacy">Privacy</h2>
+    <label class="row toggle">
+      <span class="text">
+        <span class="name">Skip keys and tokens</span>
+        <span class="hint">Text with a private key, an API key, an access token or a link with a password in it is not saved.
+          An ordinary password looks like any other text, so it can't be recognised.</span>
+      </span>
+      <input type="checkbox" id="skip-secrets" role="switch">
+    </label>
+    <div class="row stacked">
+      <span class="text">
+        <span class="name" id="never-name">Never save from</span>
+        <span class="hint">Nothing copied in these programs is saved.</span>
+      </span>
+      <ul id="never" class="chips" aria-labelledby="never-name"></ul>
+      <span class="adders">
+        <select id="never-recent" aria-label="Add a program you copied from"></select>
+        <button id="never-choose">Choose a program…</button>
+      </span>
+      <p id="never-msg" class="msg warn" hidden>
+        ClipCanvas can't tell which program a copy comes from on this computer, so this list has no effect.
+      </p>
+    </div>
+  </section>
+
   <section aria-labelledby="h-startup">
     <h2 id="h-startup">Startup</h2>
     <label class="row toggle">

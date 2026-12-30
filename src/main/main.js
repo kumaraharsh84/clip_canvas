@@ -10,7 +10,9 @@
 //
 // The clipboard watcher (clipwatch.js) polls Windows' clipboard sequence
 // number and reads the clipboard only when it changes, and skips copies that
-// password managers mark as private. Capture can be paused from the tray.
+// password managers mark as private. What else is not saved -- programs the
+// user listed, keys and tokens -- is decided in privacy.js. Capture can be
+// paused from the tray.
 // It needs the asynchronous clipboard of Electron 44 and later.
 //
 // Errors go to a log file (log.js) -- the app runs with no console -- which
@@ -20,7 +22,7 @@
 
 const {
   app, BrowserWindow, Tray, Menu, globalShortcut, clipboard, ClipboardItem, nativeImage,
-  ipcMain, shell, protocol, screen,
+  ipcMain, shell, protocol, screen, dialog,
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
@@ -30,6 +32,7 @@ const { registerAssetScheme, handleAssetProtocol } = require("./assetProtocol");
 // Stored type of a captured clip -- shares its rules with what the canvas shows.
 const { classify } = require("./classifyText");
 const { ClipboardWatcher } = require("./clipwatch");
+const { secretIn, programList, listedProgram, programLabel, NEVER_FROM_DEFAULT } = require("./privacy");
 const { storeImage, ThumbnailBackfill } = require("./images");
 const { Settings } = require("./settings");
 const log = require("./log");
@@ -47,6 +50,7 @@ let watcher = null;
 let thumbs = null;          // makes thumbnails for images stored before there were any
 let settings = null;
 let captureError = false; // copies cannot be read or saved right now (see log.js)
+let lastSkipped = null;   // { at, why }: the newest copy left out on purpose
 let settingsWin = null;
 let hotkeyActive = null;     // the registered global shortcut, canonical form
 let hotkeyNote = null;       // why the active shortcut is not the expected one
@@ -250,6 +254,39 @@ function setAutoStart(on) {
   broadcast("settings:changed", settingsState());
 }
 
+// ── What is not saved ────────────────────────────────────────────────────────
+function neverFrom() {
+  return settings.get("neverFrom") || NEVER_FROM_DEFAULT;
+}
+
+function setNeverFrom(names) {
+  settings.set("neverFrom", programList(names));
+  broadcast("settings:changed", settingsState());
+}
+
+/** Let the user point at a program's .exe, and list it. */
+async function chooseNeverFrom() {
+  const r = await dialog.showOpenDialog(settingsWin, {
+    title: "Never save copies from",
+    defaultPath: process.env.ProgramFiles,
+    filters: [{ name: "Programs", extensions: ["exe"] }],
+    properties: ["openFile"],
+  });
+  if (!r.canceled) setNeverFrom([...neverFrom(), ...r.filePaths]);
+}
+
+function setSkipSecrets(on) {
+  settings.set("skipSecrets", !!on);
+  broadcast("settings:changed", settingsState());
+}
+
+/** A copy was left out on purpose: say so, or it would seem to have been lost. */
+function skipped(why) {
+  lastSkipped = { at: Date.now(), why };
+  log.info("a copy was not saved:", why);
+  broadcast("capture:changed", captureState());
+}
+
 // ── Global shortcut ──────────────────────────────────────────────────────────
 /**
  * Make `acc` the global shortcut. The new one is registered before the old
@@ -317,6 +354,10 @@ function settingsState() {
     autoStart: !!settings.get("autoStart"),
     dev: IS_DEV,
     capture: captureState(),
+    skipSecrets: settings.get("skipSecrets") !== false,
+    neverFrom: neverFrom(),
+    recentPrograms: db.recentPrograms(),
+    knowsPrograms: !!watcher && watcher.knowsPrograms,
     storageDir,
     logFile: log.file,
     stats: db.getStorageStats(), // { clips, images, imageBytes, dbBytes }
@@ -326,7 +367,7 @@ function settingsState() {
 }
 
 function captureState() {
-  return { paused: !!settings.get("capturePaused"), error: captureError };
+  return { paused: !!settings.get("capturePaused"), error: captureError, skipped: lastSkipped };
 }
 
 /**
@@ -385,6 +426,8 @@ function createWatcher() {
     decodeImage: (bytes) => nativeImage.createFromBuffer(bytes),
     onText: captureText,
     onImage: captureImage,
+    skips: (from) => !!listedProgram(neverFrom(), from),
+    onSkipped: (from) => skipped(`${programLabel(listedProgram(neverFrom(), from))} is on your "never save from" list`),
     onHealth: (ok) => {
       captureError = !ok;
       if (ok) log.info("capture is working again");
@@ -396,6 +439,8 @@ function createWatcher() {
 }
 
 function captureText(text, app) {
+  const secret = settings.get("skipSecrets") !== false && secretIn(text);
+  if (secret) { skipped(`it contains ${secret}`); return; }
   const clip = db.addTextCopy({ type: classify(text), content: text, source: app, workspace_id: activeWorkspaceId });
   if (clip) announceClip(clip);
 }
@@ -458,6 +503,9 @@ function registerIpc() {
     },
     suspendHotkey: (on) => (on ? suspendHotkey() : resumeHotkey()),
     setAutoStart,
+    setSkipSecrets,
+    setNeverFrom,
+    chooseNeverFrom,
     captureState,
     setPaused,
     openLog: () => { if (log.file) shell.openPath(log.file); },

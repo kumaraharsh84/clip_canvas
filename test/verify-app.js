@@ -37,6 +37,7 @@ const hotkeys = require("../src/main/hotkey");
 const { ipcHandlers, registerIpc: registerHandlers } = require("../src/main/ipc");
 const { seedDatabase } = require("./seed-db");
 const { imageHash } = require("../src/main/clipwatch");
+const { programList } = require("../src/main/privacy");
 const { THUMB_WIDTH, thumbPathFor, storeImage, ThumbnailBackfill } = require("../src/main/images");
 
 const argv = process.argv.slice(2);
@@ -103,9 +104,12 @@ function registerIpc(db, workspaceId, storageDir) {
   let saved = null;
   let autoStart = true;
   let paused = false;
+  let skipSecrets = true;
+  let neverFrom = ["KeePass.exe"];
   const settingsState = () => ({
     hotkey, hotkeySaved: saved, hotkeyDefault: hotkeys.DEFAULT_HOTKEY, hotkeyNote: null, autoStart, dev: false,
-    capture: { paused, error: false },
+    capture: { paused, error: false, skipped: null },
+    skipSecrets, neverFrom, recentPrograms: ["chrome.exe", "keepass.exe"], knowsPrograms: true,
     storageDir, logFile: path.join(os.tmpdir(), "clipcanvas.log"),
     stats: { clips: 1200, dbBytes: 5.2e6, imageBytes: 1.24e8, images: 90 },
     version: "0.0.0-verify", versions: process.versions,
@@ -132,7 +136,10 @@ function registerIpc(db, workspaceId, storageDir) {
     },
     suspendHotkey: (on) => { settingsCalls.push(on ? "suspend" : "resume"); },
     setAutoStart: (on) => { autoStart = !!on; },
-    captureState: () => ({ paused, error: false }),
+    setSkipSecrets: (on) => { skipSecrets = on; },
+    setNeverFrom: (names) => { neverFrom = programList(names); },
+    chooseNeverFrom: () => { neverFrom = programList([...neverFrom, "C:\\Tools\\Vault.exe"]); },
+    captureState: () => ({ paused, error: false, skipped: null }),
     setPaused: (p) => { paused = !!p; },
     openLog() {},
     openHomepage() {},
@@ -393,6 +400,25 @@ const SETTINGS = `(async () => {
   document.getElementById("hotkey-reset").click();
   await sleep(250);
   out.reset = { caps: caps(), resetShown: !document.getElementById("hotkey-reset").hidden, msg: msg() };
+
+  const chips = () => [...document.querySelectorAll("#never .chip")].map((c) => c.firstChild.textContent).join();
+  const recent = document.getElementById("never-recent");
+  const secrets = document.getElementById("skip-secrets");
+  out.never = { first: chips(), offered: [...recent.options].map((o) => o.value).join(), secrets: secrets.checked };
+  recent.value = "chrome.exe";
+  recent.dispatchEvent(new Event("change"));
+  await sleep(150);
+  out.never.added = chips();
+  document.getElementById("never-choose").click();
+  await sleep(150);
+  out.never.chosen = chips();
+  document.querySelector("#never .remove").click();
+  await sleep(150);
+  out.never.removed = chips();
+  secrets.click();
+  await sleep(150);
+  out.never.secretsOff = !secrets.checked;
+  secrets.click();
   return out;
 })()`;
 
@@ -789,6 +815,32 @@ app.whenReady().then(async () => {
       await run(`window.__tc.select(null)`);
     }
 
+    // ── 3e. Copies left out on purpose ────────────────────────────────────
+    console.log("\n-- not saved --");
+    {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const bar = () => run(`document.getElementById("bar").hidden ? "" : document.getElementById("bar").textContent`);
+      const skipped = { at: Date.now(), why: "it contains a GitHub token" };
+      win.webContents.send("capture:changed", { paused: false, error: false, skipped });
+      await wait(200);
+      const told = await bar();
+      ok("a copy left out on purpose is announced, with the reason", /not saved: it contains a GitHub token\./.test(told), told);
+      ok("and the capture button says it, too", /not saved/.test(await run(`document.getElementById("capture").title`)));
+      await shot("not-saved");
+
+      const clip = db.addClip({ type: "text", content: "verify-app: to be forgotten " + now.toISOString(), source: "chrome.exe", workspace_id: target.id });
+      win.webContents.send("clip:added", { id: clip.id });
+      await run(WAIT_COUNT(o.total + 1));
+      await run(REVEAL(clip));
+      const meta = await run(`document.getElementById("d-meta").textContent`);
+      ok("the details say which program a clip came from", /from chrome(?: |$)/.test(meta), meta);
+      db.deleteClips([clip.id]);
+      win.webContents.send("clip:added", { id: clip.id });
+      await run(WAIT_COUNT(o.total));
+      await run(`window.__tc.select(null)`);
+      await run(`(() => { document.getElementById("bar").hidden = true; })()`);
+    }
+
     // ── 4. Search reveals a clip whose day was not loaded ─────────────────
     await run(`(async () => { window.__tc.fitAll(false); await window.__tc.whenIdle(); })()`);
     const far = db.db.prepare(
@@ -874,6 +926,7 @@ app.whenReady().then(async () => {
            w.primed && w.failures === 0 && seen.captured === 0, `${w.failures} failures, ${seen.captured} captured`);
       }
       if (process.platform === "win32") ok("it reads Windows' clipboard change counter", w.usesSequenceNumber);
+      if (process.platform === "win32") ok("and can ask which program a copy came from", w.knowsPrograms);
     }
   }
 
@@ -953,6 +1006,11 @@ app.whenReady().then(async () => {
     ok("the global shortcut is suspended while recording, and resumed",
        settingsCalls[0] === "suspend" && settingsCalls.includes("resume") && settingsCalls.includes("Ctrl+Alt+K"),
        settingsCalls.join(", "));
+    ok("keys and tokens are skipped unless turned off", st.never.secrets && st.never.secretsOff);
+    ok("programs copied from are offered, except those already listed",
+       st.never.first === "KeePass" && st.never.offered === ",chrome.exe", JSON.stringify(st.never));
+    ok("a program is added from there or by choosing it, and taken off again",
+       st.never.added === "chrome,KeePass" && st.never.chosen === "chrome,KeePass,Vault" && st.never.removed === "KeePass,Vault");
     if (SHOTS) {
       await sw.webContents.executeJavaScript("document.getElementById('hotkey-msg').textContent = ''; document.getElementById('hotkey-msg').className = 'msg'");
       fs.mkdirSync(SHOTS, { recursive: true });
