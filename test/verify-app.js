@@ -109,7 +109,7 @@ function registerIpc(db, workspaceId, storageDir) {
   const settingsState = () => ({
     hotkey, hotkeySaved: saved, hotkeyDefault: hotkeys.DEFAULT_HOTKEY, hotkeyNote: null, autoStart, dev: false,
     capture: { paused, error: false, skipped: null },
-    skipSecrets, neverFrom, recentPrograms: ["chrome.exe", "keepass.exe"], knowsPrograms: true,
+    skipSecrets, neverFrom, recentPrograms: ["chrome.exe", "keepass.exe"], knowsPrograms: true, forgetMinutes: 10,
     storageDir, logFile: path.join(os.tmpdir(), "clipcanvas.log"),
     stats: { clips: 1200, dbBytes: 5.2e6, imageBytes: 1.24e8, images: 90 },
     version: "0.0.0-verify", versions: process.versions,
@@ -139,6 +139,8 @@ function registerIpc(db, workspaceId, storageDir) {
     setSkipSecrets: (on) => { skipSecrets = on; },
     setNeverFrom: (names) => { neverFrom = programList(names); },
     chooseNeverFrom: () => { neverFrom = programList([...neverFrom, "C:\\Tools\\Vault.exe"]); },
+    // Not db.forgetSince: beside a copied database are the real picture files.
+    forgetRecent: () => { settingsCalls.push("forget"); },
     captureState: () => ({ paused, error: false, skipped: null }),
     setPaused: (p) => { paused = !!p; },
     openLog() {},
@@ -419,6 +421,9 @@ const SETTINGS = `(async () => {
   await sleep(150);
   out.never.secretsOff = !secrets.checked;
   secrets.click();
+  document.getElementById("forget").click();
+  await sleep(150);
+  out.forget = document.getElementById("forget-name").textContent;
   return out;
 })()`;
 
@@ -815,8 +820,8 @@ app.whenReady().then(async () => {
       await run(`window.__tc.select(null)`);
     }
 
-    // ── 3e. Copies left out on purpose ────────────────────────────────────
-    console.log("\n-- not saved --");
+    // ── 3e. Copies left out on purpose, and clips forgotten ───────────────
+    console.log("\n-- not saved, and forgotten --");
     {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const bar = () => run(`document.getElementById("bar").hidden ? "" : document.getElementById("bar").textContent`);
@@ -830,14 +835,16 @@ app.whenReady().then(async () => {
 
       const clip = db.addClip({ type: "text", content: "verify-app: to be forgotten " + now.toISOString(), source: "chrome.exe", workspace_id: target.id });
       win.webContents.send("clip:added", { id: clip.id });
-      await run(WAIT_COUNT(o.total + 1));
+      const total = await run(WAIT_COUNT(o.total + 1));
       await run(REVEAL(clip));
       const meta = await run(`document.getElementById("d-meta").textContent`);
       ok("the details say which program a clip came from", /from chrome(?: |$)/.test(meta), meta);
-      db.deleteClips([clip.id]);
-      win.webContents.send("clip:added", { id: clip.id });
-      await run(WAIT_COUNT(o.total));
-      await run(`window.__tc.select(null)`);
+      db.eraseClips("id = ?", clip.id);
+      win.webContents.send("clips:forgotten", [clip.id]);
+      await wait(1200);
+      const left = await run(`({ n: window.__tc.getTree().count, open: !document.getElementById("details").hidden })`);
+      ok("a forgotten clip leaves the canvas, and its details close", left.n === total - 1 && !left.open && /1 clip forgotten/.test(await bar()),
+         JSON.stringify(left));
       await run(`(() => { document.getElementById("bar").hidden = true; })()`);
     }
 
@@ -1011,6 +1018,7 @@ app.whenReady().then(async () => {
        st.never.first === "KeePass" && st.never.offered === ",chrome.exe", JSON.stringify(st.never));
     ok("a program is added from there or by choosing it, and taken off again",
        st.never.added === "chrome,KeePass" && st.never.chosen === "chrome,KeePass,Vault" && st.never.removed === "KeePass,Vault");
+    ok("the Forget button names the time, and asks the app", st.forget === "Forget the last 10 minutes" && settingsCalls.includes("forget"), st.forget);
     if (SHOTS) {
       await sw.webContents.executeJavaScript("document.getElementById('hotkey-msg').textContent = ''; document.getElementById('hotkey-msg').className = 'msg'");
       fs.mkdirSync(SHOTS, { recursive: true });

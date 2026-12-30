@@ -447,7 +447,7 @@ async function run() {
     db.close();
   }
 
-  // ── 9. Where a copy came from ─────────────────────────────────────────────
+  // ── 9. Where a copy came from, and forgetting the last few minutes ────────
   console.log("\n-- programs --");
   {
     const db = fresh("programs");
@@ -464,6 +464,76 @@ async function run() {
     ok("a program's name is not search text", db.searchClips({ query: "chrome", workspaceId: ws }).length === 0);
     ok("the programs copied from lately are listed once each, newest first",
        db.recentPrograms().join() === "Code.exe,chrome.exe", db.recentPrograms().join());
+    db.close();
+  }
+
+  console.log("\n-- forgetting --");
+  {
+    const db = fresh("forget");
+    const store = path.join(TMP, "forget-storage");
+    const ws = db.listWorkspaces()[0].id;
+    const other = addWorkspace(db, "Office");
+    // Noon, so that "earlier today" is never yesterday.
+    const noon = new Date(); noon.setHours(12, 0, 0, 0);
+    const mins = (n) => new Date(noon.getTime() + n * 60000);
+    const secs = (n) => Math.floor(mins(n).getTime() / 1000);
+    const add = (content, minute, o = {}) => {
+      const c = db.addClip({ type: "text", content, workspace_id: ws, ...o });
+      at(db, c.id, mins(minute));
+      return c.id;
+    };
+    const has = (id) => db.getClipById(id);
+    // In the file, or in the log beside it that writes go to first.
+    const inFiles = (text) => ["", "-wal"].some((s) => {
+      const f = path.join(TMP, "forget.db" + s);
+      return fs.existsSync(f) && fs.readFileSync(f).includes(text);
+    });
+    const picture = (hash) => {
+      const rel = `images/${hash}.png`;
+      fs.mkdirSync(path.join(store, "images"), { recursive: true });
+      fs.writeFileSync(path.join(store, rel), "png");
+      return { type: "image", content: null, asset_path: rel, asset_hash: hash, thumbnail_path: "" };
+    };
+    const isFile = (hash) => fs.existsSync(path.join(store, "images", hash + ".png"));
+
+    for (let i = 0; i < 400; i++) add("filler " + i + " lorem ipsum ".repeat(i % 40), -200);
+    const before = add("an hour ago", -60);
+    const secret = "zebraquux9secret";
+    const gone = [add(secret + " " + (secret + " pad ").repeat(300), -3), add("in another workspace", -2, { workspace_id: other })];
+    const trashed = add("copied, then thrown away", -4);
+    db.deleteClips([trashed]);
+    const starred = add("starred", -1); db.updateClip(starred, { is_starred: 1 });
+    const pinned = add("pinned", -1); db.updateClip(pinned, { is_pinned: 1 });
+    const shared = picture("shared"), alone = picture("alone");
+    const oldPicture = add(null, -50, shared);
+    const newPictures = [add(null, -5, shared), add(null, -5, alone)];
+    const thrice = add("copied three times", -1);
+    db.db.prepare("UPDATE clips SET copy_times = ? WHERE id = ?").run(JSON.stringify([secs(-90), secs(-30), secs(-1)]), thrice);
+    const twice = add("copied twice", -1);
+    db.db.prepare("UPDATE clips SET copy_times = ? WHERE id = ?").run(JSON.stringify([secs(-90), secs(-1)]), twice);
+    ok("(the text to forget is in the file to begin with)", inFiles(secret));
+
+    const plan = db.copiedSince(secs(-10));
+    const done = db.forgetSince(secs(-10));
+    ok("it says beforehand what it will do", plan.ids.length === done.length && plan.kept === 2, JSON.stringify({ n: plan.ids.length, kept: plan.kept }));
+    ok("clips of the last minutes are gone, in every workspace and from Trash",
+       [...gone, trashed, ...newPictures].every((id) => !has(id)));
+    ok("older ones, and starred or pinned ones, are kept", [before, oldPicture, starred, pinned].every(has));
+    ok("a picture's file goes with it, unless an older clip has the same picture", !isFile("alone") && isFile("shared"));
+    const t3 = has(thrice), t2 = has(twice);
+    ok("a text also copied earlier that day goes back to then",
+       t3.created_at === secs(-30) && t3.hour === mins(-30).getHours() && t3.copy_times.join() === [secs(-90), secs(-30)].join() &&
+       t2.created_at === secs(-90) && t2.copy_times === null);
+    ok("nothing of it is left in the database file", !inFiles(secret) && !inFiles("quux9secret"));
+    ok("and nothing more is forgotten the second time", db.forgetSince(secs(-10)).length === 0);
+
+    const trash = "vexillum7trash";
+    db.deleteClips([add(trash + " " + (trash + " pad ").repeat(300), -100)]);
+    db.emptyTrash({ workspaceId: ws });
+    ok("Empty trash leaves nothing in the file either", !inFiles(trash) && !inFiles("illum7trash"));
+    ok("the database and its search index are sound", db.db.pragma("integrity_check")[0].integrity_check === "ok" &&
+       (db.db.exec("INSERT INTO clips_fts(clips_fts) VALUES ('integrity-check')"), true) &&
+       db.searchClips({ query: "an hour ago", workspaceId: ws }).length === 1);
     db.close();
   }
 

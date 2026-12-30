@@ -30,6 +30,7 @@
  * @param {function} host.setSkipSecrets   (on) => void
  * @param {function} host.setNeverFrom     (names) => void, the whole list of programs
  * @param {function} host.chooseNeverFrom  () => void, after a file dialog
+ * @param {function} host.forgetRecent     () => void, after asking
  * @param {function} host.captureState     () => { paused, error, skipped }
  * @param {function} host.setPaused        (paused) => void
  * @param {function} host.openLog          () => void
@@ -57,6 +58,7 @@ function ipcHandlers(host) {
     "clips:copyBack": (id) => host.copyBack(id),
     "clips:trashSummary": () => db.getTrashSummary(scoped()),
     "clips:emptyTrash": () => db.emptyTrash(scoped()),
+    "clips:forgetRecent": () => host.forgetRecent(),
     "clips:dayCounts": (opts) => db.getDayCounts(scoped(opts)),
     "clips:forDays": (opts) => db.getClipsForDays(scoped(opts)),
 

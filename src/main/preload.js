@@ -18,7 +18,7 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-const EVENTS = ["clip:added", "capture:changed", "settings:changed"];
+const EVENTS = ["clip:added", "clips:forgotten", "capture:changed", "settings:changed"];
 
 async function safeInvoke(channel, ...args) {
   const res = await ipcRenderer.invoke(channel, ...args);
@@ -48,6 +48,7 @@ const api = {
     copyBack: (id) => safeInvoke("clips:copyBack", id),
     trashSummary: () => safeInvoke("clips:trashSummary"),
     emptyTrash: () => safeInvoke("clips:emptyTrash"),
+    forgetRecent: () => safeInvoke("clips:forgetRecent"),
     dayCounts: (opts) => safeInvoke("clips:dayCounts", opts),
     forDays: (opts) => safeInvoke("clips:forDays", opts),
   },

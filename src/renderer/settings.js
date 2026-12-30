@@ -78,6 +78,7 @@
 
   function renderPrivacy() {
     $("skip-secrets").checked = state.skipSecrets;
+    $("forget-name").textContent = `Forget the last ${state.forgetMinutes} minutes`;
     $("never-msg").hidden = state.knowsPrograms;
 
     const list = state.neverFrom;
@@ -213,6 +214,7 @@
       if (e.target.value) setNeverFrom([...state.neverFrom, e.target.value]);
     });
     $("never-choose").addEventListener("click", async () => render(await api.settings.chooseNeverFrom()));
+    $("forget").addEventListener("click", () => api.clips.forgetRecent());
 
     $("open-storage").addEventListener("click", () => api.storage.openFolder());
     $("open-log").addEventListener("click", () => api.app.openLog());

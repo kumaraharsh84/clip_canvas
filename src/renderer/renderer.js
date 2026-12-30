@@ -367,6 +367,16 @@
     else showBar("Nothing to undo", [], 3000);
   }
 
+  /** Clips deleted for good from the tray or Settings: let go of them here too. */
+  function onForgotten(ids) {
+    const gone = new Set(ids);
+    if ((selected && gone.has(selected.id)) || marks.some((c) => gone.has(c.id))) deselect();
+    undoable.splice(0, undoable.length,
+      ...undoable.map((batch) => batch.filter((id) => !gone.has(id))).filter((batch) => batch.length));
+    refreshSoon();
+    showBar(`${clipsText(ids.length)} forgotten`, [], 4000);
+  }
+
   function selectVisible() {
     tc.markVisible();
     if (el.bar.hidden) showBar("No clips to select here. Zoom in until you see them.", [], 4000);
@@ -513,6 +523,7 @@
 
     // A new capture lands on today. Only today's cell is refetched.
     api.on("clip:added", refreshSoon);
+    api.on("clips:forgotten", onForgotten);
     document.addEventListener("visibilitychange", showNotice);
 
     // The controls hint sits over the canvas's top-left; show it for the first

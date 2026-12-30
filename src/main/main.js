@@ -12,7 +12,7 @@
 // number and reads the clipboard only when it changes, and skips copies that
 // password managers mark as private. What else is not saved -- programs the
 // user listed, keys and tokens -- is decided in privacy.js. Capture can be
-// paused from the tray.
+// paused from the tray, and the last few minutes forgotten.
 // It needs the asynchronous clipboard of Electron 44 and later.
 //
 // Errors go to a log file (log.js) -- the app runs with no console -- which
@@ -41,6 +41,7 @@ const { ipcHandlers, registerIpc: registerHandlers } = require("./ipc");
 const pkg = require("../../package.json");
 
 const IS_DEV = process.argv.includes("--dev");
+const FORGET_MINUTES = 10;
 
 let win = null;
 let tray = null;
@@ -230,6 +231,7 @@ function updateTray() {
     { label: "Settings…", click: openSettings },
     { type: "separator" },
     { label: "Pause capture", type: "checkbox", checked: paused, click: (item) => setPaused(item.checked) },
+    { label: `Forget the last ${FORGET_MINUTES} minutes…`, click: forgetRecent },
     { label: "Start with Windows", type: "checkbox", checked: !!settings.get("autoStart"),
       click: (item) => setAutoStart(item.checked) },
     { type: "separator" },
@@ -285,6 +287,39 @@ function skipped(why) {
   lastSkipped = { at: Date.now(), why };
   log.info("a copy was not saved:", why);
   broadcast("capture:changed", captureState());
+}
+
+/**
+ * Delete what was copied in the last few minutes for good, after asking. The
+ * time is counted from the click, not from the answer. It runs in the
+ * watcher's queue, so a copy being saved at that moment is not missed.
+ */
+async function forgetRecent() {
+  const since = Math.floor(Date.now() / 1000) - FORGET_MINUTES * 60;
+  const { ids, kept } = db.copiedSince(since);
+  const clips = (n) => `${n} ${n === 1 ? "clip" : "clips"}`;
+  const keptText = kept ? `${clips(kept)} starred or pinned will be kept.` : "";
+  const parent = BrowserWindow.getFocusedWindow();
+  const ask = (o) => (parent ? dialog.showMessageBox(parent, o) : dialog.showMessageBox(o));
+
+  if (!ids.length) {
+    await ask({ type: "info", title: "ClipCanvas", buttons: ["OK"],
+      message: `Nothing to forget from the last ${FORGET_MINUTES} minutes.`, detail: keptText });
+    return;
+  }
+  const { response } = await ask({
+    type: "warning", title: "ClipCanvas", buttons: ["Forget", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
+    message: `Forget ${clips(ids.length)} copied in the last ${FORGET_MINUTES} minutes?`,
+    detail: ["This deletes for good, not to Trash. It cannot be undone.", keptText].filter(Boolean).join("\n"),
+  });
+  if (response !== 0) return;
+
+  const forget = async () => db.forgetSince(since);
+  const forgotten = await (watcher ? watcher.serial(forget) : forget());
+  if (watcher) watcher.clipsDeleted();
+  log.info("forgotten:", clips(forgotten.length));
+  broadcast("clips:forgotten", forgotten);
+  broadcast("settings:changed", settingsState());
 }
 
 // ── Global shortcut ──────────────────────────────────────────────────────────
@@ -358,6 +393,7 @@ function settingsState() {
     neverFrom: neverFrom(),
     recentPrograms: db.recentPrograms(),
     knowsPrograms: !!watcher && watcher.knowsPrograms,
+    forgetMinutes: FORGET_MINUTES,
     storageDir,
     logFile: log.file,
     stats: db.getStorageStats(), // { clips, images, imageBytes, dbBytes }
@@ -506,6 +542,7 @@ function registerIpc() {
     setSkipSecrets,
     setNeverFrom,
     chooseNeverFrom,
+    forgetRecent,
     captureState,
     setPaused,
     openLog: () => { if (log.file) shell.openPath(log.file); },

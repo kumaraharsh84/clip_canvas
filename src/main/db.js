@@ -614,6 +614,38 @@ class ClipDatabase {
   }
 
   /**
+   * What forgetSince would do: the ids of the clips copied at or after `since`
+   * (Unix seconds), in every workspace, in Trash and out of it, and how many
+   * more are kept because they are starred or pinned.
+   * @returns {{ids: number[], kept: number}}
+   */
+  copiedSince(since) {
+    const rows = this.db.prepare("SELECT id, is_starred OR is_pinned AS kept FROM clips WHERE created_at >= ?").all(since);
+    const ids = rows.filter((r) => !r.kept).map((r) => r.id);
+    return { ids, kept: rows.length - ids.length };
+  }
+
+  /**
+   * Forget what was copied at or after `since`: gone for good, not to Trash. A
+   * text that was also copied earlier that day goes back to that time instead.
+   * @returns {number[]} the ids of the clips it changed or removed
+   */
+  forgetSince(since) {
+    const { ids } = this.copiedSince(since);
+    const back = this.db.prepare(
+      "UPDATE clips SET created_at = ?, updated_at = strftime('%s','now'), hour = ?, copy_times = ? WHERE id = ?");
+    const gone = ids.filter((id) => {
+      const earlier = (this.getClipById(id).copy_times || []).filter((t) => t < since);
+      if (!earlier.length) return true;
+      const last = earlier[earlier.length - 1];
+      back.run(last, new Date(last * 1000).getHours(), earlier.length > 1 ? JSON.stringify(earlier) : null, id);
+      return false;
+    });
+    this.eraseClips("id IN (SELECT value FROM json_each(?))", JSON.stringify(gone));
+    return ids;
+  }
+
+  /**
    * Permanently remove the clips matching `where`, then the files only they
    * used. A picture can belong to several clips (images.js stores identical
    * ones once), so a file goes only when no remaining clip points at it.
