@@ -270,7 +270,9 @@
     el.dRestore.hidden = !trashed;
 
     el.dMeta.textContent =
-      `#${clip.id} · ${fmtBytes(clip.file_size_bytes)} · ${clip.source}` +
+      `#${clip.id} · ${fmtBytes(clip.file_size_bytes)}` +
+      // "clipboard" is what a clip says whose program is not known.
+      (clip.source && clip.source !== "clipboard" ? ` · from ${clip.source.replace(/\.exe$/i, "")}` : "") +
       (clip.tags.length ? " · " + clip.tags.join(", ") : "") +
       (trashed ? " · in Trash" : "");
 

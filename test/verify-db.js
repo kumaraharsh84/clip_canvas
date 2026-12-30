@@ -391,7 +391,7 @@ async function run() {
     const ws = db.listWorkspaces()[0].id;
     const cb = fakeClipboard();
     const w = new ClipboardWatcher({
-      clipboard: cb, decodeImage, sequence: () => cb.seq, owned: () => cb.owned,
+      clipboard: cb, decodeImage, sequence: () => cb.seq, owned: () => cb.owned, from: () => cb.from(),
       onText: (text) => { db.addTextCopy({ type: "text", content: text, workspace_id: ws }); },
       onImage: async (img, hash, png) => { await storeImage({ db, storageDir: store, img, hash, png, workspaceId: ws }); },
     });
@@ -447,7 +447,27 @@ async function run() {
     db.close();
   }
 
-  // ── 9. Optional: a copy of the real database ──────────────────────────────
+  // ── 9. Where a copy came from ─────────────────────────────────────────────
+  console.log("\n-- programs --");
+  {
+    const db = fresh("programs");
+    const ws = db.listWorkspaces()[0].id;
+    const copy = (content, source) => db.addTextCopy({ type: "text", content, source, workspace_id: ws });
+    ok("a clip remembers its program", copy("one", "chrome.exe").source === "chrome.exe");
+    ok("one whose program is not known says so", copy("two", null).source === "clipboard");
+    const card = copy("three", "chrome.exe");
+    db.db.prepare("UPDATE clips SET created_at = created_at - 60 WHERE id = ?").run(card.id);
+    ok("text copied again elsewhere has the newer program", copy("three", "Code.exe").source === "Code.exe");
+    ok("and is still found by search", db.searchClips({ query: "three", workspaceId: ws }).length === 1);
+    db.db.prepare("UPDATE clips SET created_at = created_at - 60 WHERE id = ?").run(card.id);
+    ok("not knowing the program does not erase the one known", copy("three", null).source === "Code.exe");
+    ok("a program's name is not search text", db.searchClips({ query: "chrome", workspaceId: ws }).length === 0);
+    ok("the programs copied from lately are listed once each, newest first",
+       db.recentPrograms().join() === "Code.exe,chrome.exe", db.recentPrograms().join());
+    db.close();
+  }
+
+  // ── 10. Optional: a copy of the real database ──────────────────────────────
   if (process.argv.includes("--live")) {
     console.log("\n-- a copy of your database --");
     const appData = process.env.APPDATA || path.join(os.homedir(), ".config");

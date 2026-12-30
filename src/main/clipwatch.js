@@ -34,6 +34,11 @@
 // These are the formats Windows' own clipboard history respects. They are
 // Windows clipboard formats, not MIME types; Electron shows such a format as
 //   electron application/osclipboard;format="<name>"
+// Nor is anything from a program the user has listed (`skips`, privacy.js): the
+// clipboard is not even read then. Such a program closing writes its data out
+// once more, with no window left to tell whose it was, so what follows a
+// skipped copy that way is skipped with it. And as the clipboard can change
+// hands while it is being read, who copied is asked again before saving.
 //
 // THE SAME THING AGAIN
 // The sequence number moves when the same text is copied again, and that is a
@@ -57,6 +62,7 @@
 
 const crypto = require("crypto");
 const log = require("./log");
+const { loadCopySource } = require("./copysource");
 
 const IGNORE_FORMATS = ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"];
 const HISTORY_FORMAT = "CanIncludeInClipboardHistory";
@@ -150,29 +156,39 @@ class ClipboardWatcher {
    * @param {function} o.decodeImage  (pngBuffer) => nativeImage -- Electron's
    *                                  nativeImage.createFromBuffer, passed in so
    *                                  this file needs no Electron of its own
-   * @param {function} o.onText       (text) => save it; if it throws or rejects
-   *                                  the same copy is offered again
-   * @param {function} o.onImage      (nativeImage, hash, pngBuffer) => save it, likewise
+   * @param {function} o.onText       (text, app) => save it; if it throws or rejects
+   *                                  the same copy is offered again. `app` is the
+   *                                  program it came from, or null
+   * @param {function} o.onImage      (nativeImage, hash, pngBuffer, app) => save it, likewise
+   * @param {function} [o.skips]      ({ app, front }) => whether copies from there are not to be saved
+   * @param {function} [o.onSkipped]  ({ app, front }) => void, once for each copy left out by `skips`
    * @param {function} [o.onHealth]   (ok) => void -- false after FAIL_ALERT failed
    *                                  polls in a row, true once polling recovers
    * @param {number}   [o.intervalMs]
    * @param {function} [o.sequence]   () => the clipboard's change counter, or null
    * @param {function} [o.owned]      () => whether a window owns the clipboard, or null
+   * @param {function} [o.from]       () => { app, front } of the copy (copysource.js), or null
    */
-  constructor({ clipboard, decodeImage, onText, onImage, onHealth = null, intervalMs = 700,
-                sequence = loadSequenceNumber(), owned = loadOwned() }) {
+  constructor({ clipboard, decodeImage, onText, onImage, skips = () => false, onSkipped = () => {},
+                onHealth = null, intervalMs = 700,
+                sequence = loadSequenceNumber(), owned = loadOwned(), from = loadCopySource() }) {
     assertAsyncClipboard(clipboard);
     this.cb = clipboard;
     this.decodeImage = decodeImage;
     this.onText = onText;
     this.onImage = onImage;
+    this.skips = skips;
+    this.onSkipped = onSkipped;
     this.onHealth = onHealth;
     this.failures = 0;
     this.intervalMs = intervalMs;
     this.seq = sequence;
     this.owned = owned || (() => true);
+    this.knowsPrograms = !!from; // without this, `skips` has nothing to go by
+    this.from = from || (() => ({ app: null, front: null }));
     this.lastSeq = null;
     this.lastOwned = false;  // whether a window owned the clipboard then
+    this.lastSkipped = false; // whether that was a copy `skips` left out
     this.deleted = false;    // a clip was deleted since the last capture
     this.lastText = null;
     this.lastImageHash = null;
@@ -235,7 +251,8 @@ class ClipboardWatcher {
   async prime() {
     const s = this.seq ? this.seq() : null;
     const owned = this.owned();
-    const seen = await this.look();
+    this.lastSkipped = this.skips(this.from());
+    const seen = this.lastSkipped ? { private: true } : await this.look();
     if (!seen.private) { // never hold a secret, not even to compare
       this.lastText = (await this.cb.readText()) || null;
       const image = await this.imageOf(seen);
@@ -279,11 +296,20 @@ class ClipboardWatcher {
       if (imageDue) this.lastImageCheck = now;
     }
     const owned = this.owned();
+    const from = this.from();
     // With a sequence number a poll gets here only when something was written:
     // a copy, or the goodbye of a program that has closed. Without one, the
     // clipboard is read every time, and the same content means no change.
-    const copied = !!this.seq && !(this.lastOwned && !owned);
-    await this.read(imageDue, copied);
+    const goodbye = this.lastOwned && !owned;
+    const copied = !!this.seq && !goodbye;
+    if ((goodbye && this.lastSkipped) || this.skips(from)) {
+      if (copied) this.onSkipped(from);
+      this.lastSkipped = true;
+    } else {
+      const same = () => this.from().app === from.app && this.owned() === owned;
+      if (!(await this.read(imageDue, copied, from.app, same))) return;
+      this.lastSkipped = false;
+    }
     // Only after a successful read: if it threw, the next poll tries again.
     if (s !== null) this.lastSeq = s;
     this.lastOwned = owned;
@@ -315,32 +341,41 @@ class ClipboardWatcher {
     return { img, png: seen.type === "image/png" ? bytes : null };
   }
 
-  /** @param {boolean} copied  the same content as last time is a copy of it, too */
-  async read(imageDue, copied) {
+  /**
+   * @param {boolean}     copied  the same content as last time is a copy of it, too
+   * @param {string|null} app     the program it came from
+   * @param {function}    same    () => whether it is still that program's copy
+   * @returns {Promise<boolean>}  false when it no longer is: nothing was saved,
+   *                              and the next poll starts over with what is there now
+   */
+  async read(imageDue, copied, app, same) {
     const seen = await this.look();
-    if (seen.private) return;
+    if (seen.private) return true;
 
     // Images first: copying an image often leaves a text representation too
     // (a filename, or HTML), and capturing that instead loses the picture.
     if (seen.item) {
-      if (!imageDue) return;
+      if (!imageDue) return true;
       const image = await this.imageOf(seen);
       if (image) {
         const hash = imageHash(image.img);
         if (hash !== this.lastImageHash || (copied && this.deleted)) {
           const beside = await this.cb.readText();
-          await this.onImage(image.img, hash, image.png);
+          if (!same()) return false;
+          await this.onImage(image.img, hash, image.png, app);
           this.captured(beside || null, hash);
         }
-        return;
+        return true;
       }
     }
 
     const text = await this.cb.readText();
     if (text && (copied || text !== this.lastText)) {
-      await this.onText(text);
+      if (!same()) return false;
+      await this.onText(text, app);
       this.captured(text, null);
     }
+    return true;
   }
 
   /** Remember what was just saved. Never before: a save that failed is retried. */

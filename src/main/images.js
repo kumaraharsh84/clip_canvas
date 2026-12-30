@@ -68,15 +68,17 @@ async function removeFiles(storageDir, rels) {
  * @param {Buffer} [o.png]       its PNG bytes, when the clipboard already had
  *                               them: saves encoding the picture again
  * @param {number} o.workspaceId
+ * @param {string|null} [o.source]  the program it was copied from
  * @returns {Promise<object>} the new clip row, added once its files are on disk.
  *                             If it rejects, no file is left behind.
  */
-async function storeImage({ db, storageDir, img, hash, png = null, workspaceId }) {
+async function storeImage({ db, storageDir, img, hash, png = null, workspaceId, source = null }) {
   const { width, height } = img.getSize();
   const clip = {
     type: "image",
     content: null,
     workspace_id: workspaceId,
+    source,
     asset_hash: hash,
     title: `Image ${width}x${height}`,
   };

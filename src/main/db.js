@@ -38,7 +38,12 @@ const SEARCH_LIMIT_MAX = 200;       // results per search
 const SEARCH_RECENT_MATCHES = 1000; // a query matching more clips than this is ranked among its newest
 const DAY_REQUEST_MAX_DAYS = 400;     // days per getClipsForDays call
 const DAY_REQUEST_MAX_CLIPS = 20000;  // clips per getClipsForDays call
+const RECENT_CLIPS = 500;             // clips recentPrograms looks back over
 const SAME_COPY_SECONDS = 3;          // the same text again this soon is one copy: some apps write the clipboard twice
+
+// clips.source when it is not known which program a copy came from: the
+// column's default, and what every clip saved before programs were recorded has.
+const UNKNOWN_SOURCE = "clipboard";
 
 // Rebuilds a clip's search entry. Only on the columns the index reads: an
 // unqualified AFTER UPDATE fired on every star, pin, archive and category
@@ -495,12 +500,12 @@ class ClipDatabase {
 
     const info = this.db.prepare(`
       INSERT INTO clips (
-        type, content, title, file_size_bytes, tags, workspace_id,
+        type, content, title, file_size_bytes, source, tags, workspace_id,
         asset_path, asset_hash, thumbnail_path,
         created_at, updated_at, year, month, day, hour,
         category, category_v
       ) VALUES (
-        @type, @content, @title, @file_size_bytes, @tags, @workspace_id,
+        @type, @content, @title, @file_size_bytes, @source, @tags, @workspace_id,
         @asset_path, @asset_hash, @thumbnail_path,
         @created_at, @updated_at, @year, @month, @day, @hour,
         @category, @category_v
@@ -510,6 +515,7 @@ class ClipDatabase {
       content: clip.content ?? null,
       title: clip.title ?? null,
       file_size_bytes: clip.file_size_bytes ?? (clip.content ? Buffer.byteLength(clip.content) : 0),
+      source: clip.source ?? UNKNOWN_SOURCE,
       tags: JSON.stringify(autoTags(clip)),
       workspace_id: clip.workspace_id ?? null,
       asset_path: clip.asset_path ?? null,
@@ -544,6 +550,10 @@ class ClipDatabase {
     this.db.prepare(
       "UPDATE clips SET created_at = ?, updated_at = ?, hour = ?, copy_times = ? WHERE id = ?"
     ).run(now, now, d.getHours(), JSON.stringify([...times, now]), card.id);
+    // On its own and only when it changed: writing it renews the search entry.
+    if (clip.source && clip.source !== card.source) {
+      this.db.prepare("UPDATE clips SET source = ? WHERE id = ?").run(clip.source, card.id);
+    }
     return this.getClipById(card.id);
   }
 
@@ -554,7 +564,7 @@ class ClipDatabase {
    */
   findTextOfDay(workspaceId, type, content, date) {
     return this.db.prepare(`
-      SELECT id, created_at, copy_times FROM clips
+      SELECT id, created_at, copy_times, source FROM clips
        WHERE workspace_id IS ? AND deleted_at IS NULL AND is_archived = 0
          AND year = ? AND month = ? AND day = ?
          AND type = ? AND content = ?
@@ -669,6 +679,13 @@ class ClipDatabase {
     this.db.prepare("UPDATE clips SET thumbnail_path = ? WHERE id = ?").run(rel, id);
   }
 
+  // ── Programs ───────────────────────────────────────────────────────────────
+  /** The programs the newest clips came from, most recent first. */
+  recentPrograms() {
+    const rows = this.db.prepare(`SELECT source FROM clips ORDER BY id DESC LIMIT ${RECENT_CLIPS}`).all();
+    return [...new Set(rows.map((r) => r.source))].filter((s) => s && s !== UNKNOWN_SOURCE);
+  }
+
   // ── Storage figures ────────────────────────────────────────────────────────
   /**
    * What the Settings window shows: how many clips, how many of them are
@@ -712,8 +729,9 @@ function copyTimes(json) {
 /**
  * Turn user input into a safe fts5 query. Bare punctuation is a syntax error in
  * MATCH, so each word is quoted and the last one gets a prefix `*` so search
- * feels live as you type. The `source` column is left out: it says "clipboard"
- * on every clip, so searching for "clip" would match all of them.
+ * feels live as you type. The `source` column is left out: searching for
+ * "chrome" would find everything copied there, and "clipboard" every clip whose
+ * program is not known.
  */
 function ftsQuery(raw) {
   const words = raw.split(/\s+/).map((w) => `"${w.replace(/"/g, "")}"`);

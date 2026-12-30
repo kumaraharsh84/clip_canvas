@@ -395,14 +395,14 @@ function createWatcher() {
   });
 }
 
-function captureText(text) {
-  const clip = db.addTextCopy({ type: classify(text), content: text, workspace_id: activeWorkspaceId });
+function captureText(text, app) {
+  const clip = db.addTextCopy({ type: classify(text), content: text, source: app, workspace_id: activeWorkspaceId });
   if (clip) announceClip(clip);
 }
 
 /** The picture, its thumbnail and the clip row: images.js. */
-async function captureImage(img, hash, png) {
-  announceClip(await storeImage({ db, storageDir, img, hash, png, workspaceId: activeWorkspaceId }));
+async function captureImage(img, hash, png, app) {
+  announceClip(await storeImage({ db, storageDir, img, hash, png, source: app, workspaceId: activeWorkspaceId }));
 }
 
 /**

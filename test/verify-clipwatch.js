@@ -10,6 +10,9 @@
 //     was deleted in between
 //   - copies marked private by a password manager are never captured, and a
 //     clipboard that cannot be asked whether it is private is not read
+//   - a copy says which program it came from; one from a program on the user's
+//     list is not even read, nor what that program leaves behind on closing, nor
+//     one that lands on the clipboard while another is being read
 //   - nothing is read while paused, and resuming skips what was copied meanwhile
 //   - ClipCanvas's own copy-back is not captured, even with a poll racing it
 //   - polls never overlap, however slow a read is
@@ -32,15 +35,21 @@ const ok = (name, cond, detail) => {
 
 /** A watcher on `cb` that has taken its first look, as start() makes it. */
 async function watcherOn(cb, opts = {}) {
-  const got = { text: [], images: 0, png: [], health: [] };
+  const got = { text: [], images: 0, png: [], health: [], apps: [], skipped: [] };
   const w = new ClipboardWatcher({
     clipboard: cb,
     decodeImage,
-    onText: (t) => { if (got.full) throw new Error("disk full"); got.text.push(t); },
-    onImage: async (_img, _hash, png) => { if (got.full) throw new Error("disk full"); got.images++; got.png.push(png); },
+    onText: (t, app) => { if (got.full) throw new Error("disk full"); got.text.push(t); got.apps.push(app); },
+    onImage: async (_img, _hash, png, app) => {
+      if (got.full) throw new Error("disk full");
+      got.images++; got.png.push(png); got.apps.push(app);
+    },
+    skips: ({ app, front }) => (app || front) === "KeePass.exe",
+    onSkipped: ({ app, front }) => got.skipped.push(app || front),
     onHealth: (h) => got.health.push(h),
     sequence: "sequence" in opts ? opts.sequence : () => cb.seq,
     owned: () => cb.owned,
+    from: () => cb.from(),
   });
   if (!opts.unprimed) await w.tick();
   return { w, got };
@@ -169,6 +178,79 @@ async function quietly(fn) {
     await w.ownWrite(() => cb.writeText("copied back from ClipCanvas"));
     await w.tick();
     ok("ClipCanvas's own copy-back is not captured", got.text.length === 2, JSON.stringify(got.text));
+  }
+
+  console.log("\n-- which program it came from --");
+  {
+    const cb = fakeClipboard();
+    const { w, got } = await watcherOn(cb);
+    cb.copyText("a note");
+    await w.tick();
+    cb.app = "SnippingTool.exe";
+    cb.copyImage(10, 10, 1);
+    await w.tick();
+    cb.copyText("from a script"); cb.owned = false;
+    await w.tick();
+    ok("text and pictures say which program they came from, and a script's say nothing",
+       got.apps.join() === "notepad.exe,SnippingTool.exe,", JSON.stringify(got.apps));
+
+    cb.app = "KeePass.exe";
+    const reads = cb.reads;
+    cb.copyText("a secret");
+    await w.tick(); await w.tick();
+    ok("a copy from a listed program is not read, and reported once",
+       got.text.length === 2 && cb.reads === reads && got.skipped.join() === "KeePass.exe", JSON.stringify(got.skipped));
+    ok("its text is not held in memory either", w.lastText !== "a secret");
+    cb.ownerCloses();
+    await w.tick(); await w.tick();
+    ok("nor is it saved when that program closes", got.text.length === 2 && got.skipped.length === 1, JSON.stringify(got.text));
+
+    cb.app = "notepad.exe";
+    cb.copyText("an ordinary copy");
+    await w.tick();
+    ok("the next copy from another program is saved", got.text[2] === "an ordinary copy" && got.apps[3] === "notepad.exe");
+
+    cb.front = "KeePass.exe";
+    cb.copyText("copied without a window"); cb.owned = false;
+    cb.seq++;
+    w.lastOwned = false; // the copy before it had no window either: this is a copy, not a goodbye
+    await w.tick();
+    ok("when nobody owns the clipboard, the program in front counts", got.text.length === 3 && got.skipped.length === 2,
+       JSON.stringify(got.text));
+    cb.front = null;
+  }
+  {
+    // Already on the clipboard when ClipCanvas starts, or when capture resumes.
+    const cb = fakeClipboard();
+    cb.app = "KeePass.exe";
+    cb.copyText("a secret from before");
+    const { w, got } = await watcherOn(cb);
+    cb.ownerCloses();
+    await w.tick(); await w.tick();
+    ok("a listed program's copy from before launch is not saved when it closes",
+       got.text.length === 0 && w.lastText === null, JSON.stringify(got.text));
+  }
+  {
+    // The clipboard changes hands between asking who copied and reading it.
+    const cb = fakeClipboard();
+    const { w, got } = await watcherOn(cb);
+    cb.delay = 15;
+    cb.copyText("an ordinary copy");
+    const reading = w.tick();
+    await new Promise((r) => setTimeout(r, 5));
+    cb.app = "KeePass.exe";
+    cb.copyText("a secret, just then");
+    await reading; await w.tick(); await w.tick();
+    ok("a listed program's copy that lands during a read is not saved", got.text.length === 0, JSON.stringify(got.text));
+    cb.app = "notepad.exe";
+    cb.copyText("and then a note");
+    await w.tick();
+    ok("and capture carries on after it", got.text.join() === "and then a note" && got.apps.join() === "notepad.exe");
+  }
+  {
+    const cb = fakeClipboard();
+    const w = new ClipboardWatcher({ clipboard: cb, decodeImage, onText() {}, onImage() {}, sequence: null, owned: null, from: null });
+    ok("a watcher that cannot tell programs apart says so", !w.knowsPrograms);
   }
 
   console.log("\n-- a slow clipboard --");

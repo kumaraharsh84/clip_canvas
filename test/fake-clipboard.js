@@ -4,7 +4,8 @@
 // and later. `extra` holds Windows clipboard formats by their own names; the
 // clipboard lists them the way Electron does (osFormat). A picture is "PNG
 // bytes" that decodeImage below understands. `seq` and `owned` stand for
-// GetClipboardSequenceNumber and GetClipboardOwner.
+// GetClipboardSequenceNumber and GetClipboardOwner, `from` for copysource.js:
+// `app` is the program copies are made in, `front` the one in front.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const { osFormat } = require("../src/main/clipwatch");
@@ -13,6 +14,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function fakeClipboard() {
   const cb = {
+    app: "notepad.exe", front: null,
+    from() { return this.owned ? { app: this.app, front: null } : { app: null, front: this.front }; },
     seq: 0, owned: true, text: "", image: null, extra: {}, reads: 0,
     locked: false,      // every call fails, as when another app holds the clipboard
     hasFails: false,    // only has() fails
