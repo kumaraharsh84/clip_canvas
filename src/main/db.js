@@ -1,6 +1,8 @@
 // ─── src/main/db.js ──────────────────────────────────────────────────────────
 // SQLite data layer for ClipCanvas, on better-sqlite3 (synchronous by design --
-// every call here runs in the main process and finishes before it returns).
+// every call here runs in the main process and finishes before it returns), in
+// the build of it that can encrypt the file. Where the key comes from, and how
+// an unencrypted database becomes an encrypted one, is in vault.js.
 //
 // Migrations are additive (see migrate), so a database made by any earlier
 // version opens in place. test/verify-db.js checks this class.
@@ -65,22 +67,29 @@ class ClipDatabase {
    * @param {string} dbPath   full path to clipcanvas.db
    * @param {string} storageDir  root for image/file assets (asset_path is
    *                             stored relative to it)
+   * @param {Buffer|null} key  dbkey.databaseKey(), or null for an unencrypted file
    */
-  constructor(dbPath, storageDir) {
+  constructor(dbPath, storageDir, key = null) {
     this.dbPath = dbPath;
     this.storageDir = storageDir;
 
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     fs.mkdirSync(storageDir, { recursive: true });
 
-    this.db = new Database(dbPath);
+    this.open(key);
+    this.migrate();
+    this.seed();
+  }
+
+  /** Throws SQLITE_NOTADB when `key` is not the file's. */
+  open(key) {
+    this.db = openFile(this.dbPath, key);
+    this.encrypted = !!key;
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("foreign_keys = ON");
     this.db.pragma("synchronous = NORMAL");
     this.db.pragma("secure_delete = ON"); // see eraseClips
-
-    this.migrate();
-    this.seed();
+    this.db.pragma("temp_store = MEMORY"); // a temporary file would not be encrypted
   }
 
   close() { try { this.db.close(); } catch (_) {} }
@@ -738,6 +747,26 @@ class ClipDatabase {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+/**
+ * Open a database file, encrypted with `key` or, without one, not encrypted.
+ * The first read is what shows whether the key is the right one, so it is done
+ * here, and a file that cannot be read is not left open.
+ */
+function openFile(file, key) {
+  const db = new Database(file);
+  try {
+    if (key) {
+      db.pragma("cipher = 'chacha20'");
+      db.key(key);
+    }
+    db.prepare("SELECT COUNT(*) FROM sqlite_master").get();
+    return db;
+  } catch (err) {
+    db.close();
+    throw err;
+  }
+}
+
 /** Rows come back with tags and copy_times as JSON strings; give the renderer arrays. */
 function hydrate(row) {
   let tags = [];
@@ -778,4 +807,4 @@ function autoTags(clip) {
   return tags;
 }
 
-module.exports = { ClipDatabase, SEARCH_RECENT_MATCHES };
+module.exports = { ClipDatabase, openFile, SEARCH_RECENT_MATCHES };

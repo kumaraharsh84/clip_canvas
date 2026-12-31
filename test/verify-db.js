@@ -5,8 +5,8 @@
 // images (one file for identical pictures, thumbnails still to make), and the
 // clipboard watcher saving into it: what was copied against what is kept.
 //
-// better-sqlite3 is built for Electron's Node, so this runs under Electron:
-//   npm run test:db                         (electron test/verify-db.js)
+// Runs under Electron, on the Node the app has:
+//   npm run test:db                         (then verify-vault.js)
 //   ELECTRON_RUN_AS_NODE=1 electron test/verify-db.js
 //
 // Works on throwaway databases in the OS temp folder. With --live it also
@@ -19,6 +19,8 @@ const fs = require("fs");
 const os = require("os");
 
 const { ClipDatabase, SEARCH_RECENT_MATCHES } = require("../src/main/db");
+const { newSecret, databaseKey } = require("../src/main/dbkey");
+const { liveCopy, LIVE } = require("./live-copy");
 const { categorize, CLASSIFIER_VERSION } = require("../src/main/classifyText");
 const { categoryOf } = require("../src/renderer/canvas/classify");
 const { ClipboardWatcher } = require("../src/main/clipwatch");
@@ -33,9 +35,11 @@ const ok = (name, cond, detail) => {
 const info = (s) => console.log("       " + s);
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "clipcanvas-verify-db-"));
-const fresh = (name) => {
+// Encrypted, as the app's own is. verify-vault.js checks the encryption itself.
+const KEY = databaseKey(newSecret());
+const fresh = (name, key = KEY) => {
   const p = path.join(TMP, name + ".db");
-  return new ClipDatabase(p, path.join(TMP, name + "-storage"));
+  return new ClipDatabase(p, path.join(TMP, name + "-storage"), key);
 };
 
 function at(db, id, date) {
@@ -469,7 +473,7 @@ async function run() {
 
   console.log("\n-- forgetting --");
   {
-    const db = fresh("forget");
+    const db = fresh("forget", null); // not encrypted, to see what is left in the file
     const store = path.join(TMP, "forget-storage");
     const ws = db.listWorkspaces()[0].id;
     const other = addWorkspace(db, "Office");
@@ -540,16 +544,13 @@ async function run() {
   // ── 10. Optional: a copy of the real database ──────────────────────────────
   if (process.argv.includes("--live")) {
     console.log("\n-- a copy of your database --");
-    const appData = process.env.APPDATA || path.join(os.homedir(), ".config");
-    const live = path.join(appData, "clipcanvas", "clipcanvas.db");
-    if (!fs.existsSync(live)) {
-      info("no database at " + live);
+    const copy = path.join(TMP, "live-copy.db");
+    const key = liveCopy(copy);
+    if (key === undefined) {
+      info("no database at " + LIVE);
     } else {
-      const copy = path.join(TMP, "live-copy.db");
-      fs.copyFileSync(live, copy);
-      for (const s of ["-wal", "-shm"]) if (fs.existsSync(live + s)) fs.copyFileSync(live + s, copy + s);
       const t0 = Date.now();
-      const db = new ClipDatabase(copy, path.join(TMP, "live-storage"));
+      const db = new ClipDatabase(copy, path.join(TMP, "live-storage"), key);
       const ms = Date.now() - t0;
       const total = db.db.prepare("SELECT COUNT(*) n FROM clips").get().n;
       const cats = db.db.prepare("SELECT category, COUNT(*) n FROM clips GROUP BY category ORDER BY n DESC").all();

@@ -33,7 +33,7 @@
     "demo": "node demo/serve.js",
     "verify:app": "electron test/verify-app.js",
     "screenshots": "electron test/capture-demo.js",
-    "test:db": "electron test/verify-db.js",
+    "test:db": "electron test/verify-db.js && electron test/verify-vault.js",
     "lint": "eslint .",
     "icons": "electron tools/build-icons.js",
     "gif": "electron tools/record-gif.js"

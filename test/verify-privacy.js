@@ -11,6 +11,7 @@
 const path = require("path");
 const { secretIn, programList, listedProgram, programLabel, NEVER_FROM_DEFAULT } =
   require(path.join(__dirname, "..", "src", "main", "privacy.js"));
+const { newSecret, recoveryKey } = require(path.join(__dirname, "..", "src", "main", "dbkey.js"));
 
 let failures = 0;
 const ok = (name, cond, detail) => {
@@ -41,6 +42,7 @@ const SECRETS = {
   "a Telegram token": ["123456789:" + "AA" + x(33), "a Telegram bot token"],
   "a DigitalOcean token": ["do" + "p_v1_" + hex(64), "a DigitalOcean token"],
   "a JWT": ["ey" + "J" + x(30) + ".ey" + "J" + x(60) + "." + x(43), "a login token"],
+  "ClipCanvas's own recovery key": [recoveryKey(newSecret()), "a ClipCanvas recovery key"],
   "a database link": ["mongodb+srv://harsh:" + "s3cr3t!" + "@cluster0.ab1cd.mongodb.net/app", "a link with a password in it"],
 };
 for (const [name, [text, kind]] of Object.entries(SECRETS)) {
@@ -56,6 +58,7 @@ const ORDINARY = {
   "a public key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA" + x(43) + " me@laptop",
   "a certificate": "-----BEGIN CERTIFICATE-----\n" + x(70),
   "a commit hash": hex(40),
+  "a serial number in the form of a recovery key": "AB12-CD34-EF56-GH78-JK90-MN12-PQ34-RS56",
   "a UUID": "3f2504e0-4f89-11d3-9a0c-0305e82c3301",
   "a link": "https://github.com/user/repo/pull/12?tab=files#diff-" + hex(40),
   "a link with a port and an @": "http://localhost:8790/@user/post",

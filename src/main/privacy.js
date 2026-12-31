@@ -18,6 +18,8 @@
 // Pure: test/verify-privacy.js checks this file.
 // ─────────────────────────────────────────────────────────────────────────────
 
+const { parseRecoveryKey } = require("./dbkey");
+
 const SECRETS = [
   ["a private key", /-----BEGIN (?:[A-Z0-9]{1,20} ){0,3}PRIVATE KEY(?: BLOCK)?-----/],
   ["a GitHub token", /\b(?:gh[opsur]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{50})/],
@@ -43,11 +45,17 @@ const LOGIN_LINK = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s:@/]{0,100}:([^\s@/]{1,200}
 const PLACEHOLDER = /^(?:[<{[$%*]|x{3}|(?:your[-_]?)?(?:db[-_]?)?(?:password|passwd|pass|pwd|token|secret)(?:here)?$)/i;
 const THIS_COMPUTER = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|host\.docker\.internal)$/i;
 
+// ClipCanvas's own. Its checksum tells it from a serial number of the same form.
+const RECOVERY_KEY = /\b(?:[0-9A-Z]{4}-){7}[0-9A-Z]{4}\b/g;
+
 /** What secret is in `text`, in words that follow "it contains", or null. */
 function secretIn(text) {
   for (const [name, pattern] of SECRETS) if (pattern.test(text)) return name;
   for (const [, password, host] of text.matchAll(LOGIN_LINK)) {
     if (!PLACEHOLDER.test(password) && !THIS_COMPUTER.test(host)) return "a link with a password in it";
+  }
+  for (const [key] of text.matchAll(RECOVERY_KEY)) {
+    if (parseRecoveryKey(key)) return "a ClipCanvas recovery key";
   }
   return null;
 }
