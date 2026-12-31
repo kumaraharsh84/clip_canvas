@@ -8,8 +8,7 @@
 //
 // Windows counts every clipboard change: GetClipboardSequenceNumber() costs
 // about a microsecond. Polling THAT, and reading the clipboard only when it
-// moves, makes an idle poll free. It is called through koffi, a Node-API FFI:
-// Node-API modules are ABI-stable, so unlike better-sqlite3 it does not need
+// moves, makes an idle poll free. It is called through koffi, which needs no
 // rebuilding for each Electron version. Without it (not Windows, or koffi
 // failed to load) the watcher falls back to reading, and reads images only
 // every IMAGE_FALLBACK_MS.
@@ -75,6 +74,13 @@ const LOG_EVERY = 100;  // while failing, log every Nth failure, not every one
 function osFormat(name) {
   return `electron application/osclipboard;format="${name}"`;
 }
+
+/** What to write beside a copy so that no clipboard history keeps it: not this one, not Windows'. */
+const PRIVATE_COPY = Object.fromEntries([
+  [IGNORE_FORMATS[0], [1]],
+  [HISTORY_FORMAT, [0, 0, 0, 0]],
+  ["CanUploadToCloudClipboard", [0, 0, 0, 0]],
+].map(([name, bytes]) => [osFormat(name), new Blob([Uint8Array.from(bytes)], { type: osFormat(name) })]));
 
 /** A function of user32.dll that takes nothing, or null where it cannot be had. */
 function loadUser32(signature, otherwise) {
@@ -401,4 +407,4 @@ class ClipboardWatcher {
   }
 }
 
-module.exports = { ClipboardWatcher, imageHash, osFormat, FAIL_ALERT };
+module.exports = { ClipboardWatcher, imageHash, osFormat, PRIVATE_COPY, FAIL_ALERT };

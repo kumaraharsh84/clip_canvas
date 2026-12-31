@@ -76,7 +76,20 @@
     $("capture-error").hidden = !c.error || c.paused;
   }
 
+  function renderEncryption() {
+    const { on, possible, keySaved } = state.encryption;
+    $("encryption-name").textContent = on ? "Encrypted database" : "The database is not encrypted";
+    $("encryption-hint").textContent =
+      !possible ? "It can't be on this computer: Windows would not keep a key for it. The log says why."
+      : !on ? "Whoever gets a copy of the file can read your history. Images are files of their own and stay as they are."
+      : (keySaved ? "" : "You haven't saved the recovery key yet. ") +
+        "Windows keeps the key for your account. Images are files of their own and are not encrypted.";
+    $("encryption").textContent = on ? "Recovery key…" : "Encrypt…";
+    $("encryption").hidden = !possible;
+  }
+
   function renderPrivacy() {
+    renderEncryption();
     $("skip-secrets").checked = state.skipSecrets;
     $("forget-name").textContent = `Forget the last ${state.forgetMinutes} minutes`;
     $("never-msg").hidden = state.knowsPrograms;
@@ -207,6 +220,7 @@
       render(await api.settings.setAutoStart(e.target.checked));
     });
 
+    $("encryption").addEventListener("click", () => api.window.openRecovery());
     $("skip-secrets").addEventListener("change", async (e) => {
       render(await api.settings.setSkipSecrets(e.target.checked));
     });

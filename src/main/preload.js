@@ -75,6 +75,7 @@ const api = {
   },
   window: {
     openSettings: () => safeInvoke("window:openSettings"),
+    openRecovery: () => safeInvoke("window:openRecovery"),
     hide: () => safeInvoke("window:hide"),
   },
 };

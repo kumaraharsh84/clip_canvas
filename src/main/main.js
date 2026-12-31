@@ -27,17 +27,17 @@ const {
 const path = require("path");
 const fs = require("fs");
 
-const { ClipDatabase } = require("./db");
+const { Vault } = require("./vault");
 const { registerAssetScheme, handleAssetProtocol } = require("./assetProtocol");
 // Stored type of a captured clip -- shares its rules with what the canvas shows.
 const { classify } = require("./classifyText");
-const { ClipboardWatcher } = require("./clipwatch");
+const { ClipboardWatcher, PRIVATE_COPY } = require("./clipwatch");
 const { secretIn, programList, listedProgram, programLabel, NEVER_FROM_DEFAULT } = require("./privacy");
 const { storeImage, ThumbnailBackfill } = require("./images");
 const { Settings } = require("./settings");
 const log = require("./log");
 const hotkeys = require("./hotkey");
-const { ipcHandlers, registerIpc: registerHandlers } = require("./ipc");
+const { ipcHandlers, recoveryHandlers, registerIpc: registerHandlers } = require("./ipc");
 const pkg = require("../../package.json");
 
 const IS_DEV = process.argv.includes("--dev");
@@ -45,7 +45,8 @@ const FORGET_MINUTES = 10;
 
 let win = null;
 let tray = null;
-let db = null;
+let vault = null;           // opens the database, and holds its key (vault.js)
+let db = null;              // null while the history is locked
 let storageDir = null;
 let watcher = null;
 let thumbs = null;          // makes thumbnails for images stored before there were any
@@ -53,6 +54,8 @@ let settings = null;
 let captureError = false; // copies cannot be read or saved right now (see log.js)
 let lastSkipped = null;   // { at, why }: the newest copy left out on purpose
 let settingsWin = null;
+let recoveryWin = null;
+let recoveryOffered = false; // its window was opened by itself, once per run
 let hotkeyActive = null;     // the registered global shortcut, canonical form
 let hotkeyNote = null;       // why the active shortcut is not the expected one
 let hotkeySuspended = false; // unregistered while Settings records a new one
@@ -88,9 +91,24 @@ function start() {
   log.init(path.join(userData, "logs"));
   log.info(`ClipCanvas ${app.getVersion()} starting | Electron ${process.versions.electron} | ${process.platform}`);
   storageDir = path.join(userData, "storage");
-  db = new ClipDatabase(path.join(userData, "clipcanvas.db"), storageDir);
   // No "hotkey" means the defaults (hotkey.js); one is saved only when chosen.
   settings = new Settings(path.join(userData, "settings.json"));
+
+  // No File/Edit/View menu bar: the canvas and its top bar are the interface.
+  // (Text fields keep Ctrl+C / Ctrl+V; Windows handles those without a menu.)
+  Menu.setApplicationMenu(null);
+
+  registerRecoveryIpc();
+  vault = new Vault(path.join(userData, "clipcanvas.db"), storageDir, path.join(userData, "clipcanvas.key"));
+  const opened = vault.open();
+  // Locked: nothing can be shown or saved until the recovery key is given.
+  if (opened) run(opened); else openRecovery();
+}
+
+/** Everything that needs the database. */
+function run(database) {
+  db = database;
+  if (vault.isNewKey) settings.set("recoveryKeySaved", undefined);
 
   // Start with Windows by default, once; after that the tray checkbox
   // decides. Re-registered on every launch so the entry follows the app if
@@ -104,10 +122,6 @@ function start() {
 
   const ws = db.listWorkspaces();
   activeWorkspaceId = (ws.find((w) => w.is_default) || ws[0] || {}).id || null;
-
-  // No File/Edit/View menu bar: the canvas and its top bar are the interface.
-  // (Text fields keep Ctrl+C / Ctrl+V; Windows handles those without a menu.)
-  Menu.setApplicationMenu(null);
 
   handleAssetProtocol(protocol, storageDir);
   registerIpc();
@@ -207,6 +221,37 @@ function openSettings() {
   // Closed mid-recording: the old shortcut must come back.
   settingsWin.on("closed", () => { settingsWin = null; resumeHotkey(); });
   logRendererErrors(settingsWin.webContents, "settings");
+}
+
+/**
+ * The recovery key window: shows the key, converts an unencrypted history, or
+ * asks for the key when the history is locked. Which one, recoveryState says.
+ */
+function openRecovery() {
+  if (recoveryWin) {
+    recoveryWin.show();
+    recoveryWin.focus();
+    return;
+  }
+  recoveryWin = new BrowserWindow({
+    width: 560,
+    height: 440,
+    useContentSize: true,
+    resizable: false,
+    maximizable: false,
+    show: false,
+    backgroundColor: "#0d0f12",
+    title: "ClipCanvas",
+    icon: appIcon(),
+    webPreferences: { ...WEB_PREFERENCES, preload: path.join(__dirname, "preload-recovery.js") },
+  });
+  recoveryWin.loadFile(path.join(__dirname, "..", "renderer", "recovery.html"));
+  recoveryWin.once("ready-to-show", () => recoveryWin.show());
+  recoveryWin.on("closed", () => {
+    recoveryWin = null;
+    if (!db) app.quit(); // still locked: there is nothing to run
+  });
+  logRendererErrors(recoveryWin.webContents, "recovery");
 }
 
 function createTray() {
@@ -322,6 +367,88 @@ async function forgetRecent() {
   broadcast("settings:changed", settingsState());
 }
 
+// ── Encryption ───────────────────────────────────────────────────────────────
+function recoveryState() {
+  return {
+    mode: !db ? "unlock" : db.encrypted ? "show" : "encrypt",
+    key: db ? vault.recoveryKey : null,
+    saved: !!settings.get("recoveryKeySaved"),
+  };
+}
+
+function recoveryKeySaved() {
+  settings.set("recoveryKeySaved", true);
+  broadcast("settings:changed", settingsState());
+}
+
+/** Marked private, so that neither ClipCanvas nor Windows' own history keeps it. */
+async function copyRecoveryKey() {
+  const text = new Blob([vault.recoveryKey], { type: "text/plain" });
+  const write = () => clipboard.write([new ClipboardItem({ "text/plain": text, ...PRIVATE_COPY })]);
+  if (watcher) await watcher.ownWrite(write); else await write();
+}
+
+async function saveRecoveryKey() {
+  const r = await dialog.showSaveDialog(recoveryWin, {
+    title: "Save the recovery key",
+    defaultPath: "ClipCanvas recovery key.txt",
+    filters: [{ name: "Text", extensions: ["txt"] }],
+  });
+  if (r.canceled) return false;
+  await fs.promises.writeFile(r.filePath, [
+    "ClipCanvas recovery key", "", vault.recoveryKey, "",
+    "It opens your clipboard history if Windows can no longer do that by itself.",
+    "Keep it private, and not only on the computer ClipCanvas runs on.", "",
+  ].join("\r\n"));
+  return true;
+}
+
+/** In the watcher's queue: a copy made meanwhile is saved to the new file. */
+async function encryptHistory() {
+  const encrypt = async () => vault.encrypt(db);
+  await (watcher ? watcher.serial(encrypt) : encrypt());
+  broadcast("settings:changed", settingsState());
+}
+
+function unlock(key) {
+  const opened = vault.unlock(key);
+  if (!opened) return false;
+  log.info("the history was opened with the recovery key");
+  run(opened);
+  recoveryKeySaved(); // it was just typed in
+  showPanel();
+  recoveryWin.close();
+  return true;
+}
+
+async function startNewHistory() {
+  const { response } = await dialog.showMessageBox(recoveryWin, {
+    type: "warning", title: "ClipCanvas", buttons: ["Start new", "Cancel"], defaultId: 1, cancelId: 1, noLink: true,
+    message: "Start a new, empty history?",
+    detail: "The locked one is not deleted. It stays in ClipCanvas's data folder, but only its recovery key can open it.",
+  });
+  if (response !== 0) return;
+  run(vault.startNew());
+  recoveryOffered = true;
+  showPanel();
+  recoveryWin.reload(); // now it shows the new key
+}
+
+/** With the first look at the canvas, not at sign-in: until the key is saved, once per run. */
+function offerRecovery() {
+  if (recoveryOffered || !vault.recoveryKey || (db.encrypted && settings.get("recoveryKeySaved"))) return;
+  recoveryOffered = true;
+  openRecovery();
+}
+
+function registerRecoveryIpc() {
+  const table = recoveryHandlers({
+    recoveryState, copyRecoveryKey, saveRecoveryKey, recoveryKeySaved,
+    encrypt: encryptHistory, unlock, startNew: startNewHistory,
+  });
+  registerHandlers(ipcMain, table, (channel, err) => log.error(`IPC "${channel}":`, err));
+}
+
 // ── Global shortcut ──────────────────────────────────────────────────────────
 /**
  * Make `acc` the global shortcut. The new one is registered before the old
@@ -394,6 +521,7 @@ function settingsState() {
     recentPrograms: db.recentPrograms(),
     knowsPrograms: !!watcher && watcher.knowsPrograms,
     forgetMinutes: FORGET_MINUTES,
+    encryption: { on: db.encrypted, possible: !!vault.recoveryKey, keySaved: !!settings.get("recoveryKeySaved") },
     storageDir,
     logFile: log.file,
     stats: db.getStorageStats(), // { clips, images, imageBytes, dbBytes }
@@ -431,9 +559,11 @@ function appIcon() {
 }
 
 function showPanel() {
+  if (!db) { openRecovery(); return; }
   if (win.isMinimized()) win.restore();
   win.show();
   win.focus();
+  offerRecovery();
 }
 
 function togglePanel() {
@@ -549,6 +679,7 @@ function registerIpc() {
     // Only the project's own page: the renderer never picks what gets opened.
     openHomepage: () => shell.openExternal(pkg.homepage),
     openSettings,
+    openRecovery,
     openStorage: () => shell.openPath(storageDir),
     hideWindow: () => win.hide(),
   });

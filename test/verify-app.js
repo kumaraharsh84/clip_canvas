@@ -16,8 +16,8 @@
 // otherwise -- a fresh clone, CI, or --synthetic -- against a database of
 // synthetic clips that test/seed-db.js builds in the temp folder.
 //
-// --shots=DIR writes today.png, overview.png, month.png, hour.png, clip.png
-// and settings.png. The window renders
+// --shots=DIR writes today.png, overview.png, month.png, hour.png, clip.png,
+// settings.png and recovery-*.png. The window renders
 // OFFSCREEN: a hidden normal window stops producing compositor frames, and
 // capturePage then returns a stale one -- the start-up view, no matter where
 // the camera has flown.
@@ -34,7 +34,9 @@ const os = require("os");
 const { ClipDatabase } = require("../src/main/db");
 const { registerAssetScheme, handleAssetProtocol } = require("../src/main/assetProtocol");
 const hotkeys = require("../src/main/hotkey");
-const { ipcHandlers, registerIpc: registerHandlers } = require("../src/main/ipc");
+const { ipcHandlers, recoveryHandlers, registerIpc: registerHandlers } = require("../src/main/ipc");
+const { newSecret, databaseKey, recoveryKey } = require("../src/main/dbkey");
+const { liveCopy } = require("./live-copy");
 const { seedDatabase } = require("./seed-db");
 const { imageHash } = require("../src/main/clipwatch");
 const { programList } = require("../src/main/privacy");
@@ -74,15 +76,6 @@ const ok = (name, cond, detail) => {
 };
 const info = (s) => console.log("       " + s);
 
-function copyDb() {
-  const tmp = path.join(os.tmpdir(), "clipcanvas-verify-" + Date.now() + ".db");
-  fs.copyFileSync(SRC_DB, tmp);
-  for (const suffix of ["-wal", "-shm"]) {
-    if (fs.existsSync(SRC_DB + suffix)) fs.copyFileSync(SRC_DB + suffix, tmp + suffix);
-  }
-  return tmp;
-}
-
 const settingsCalls = [];
 
 /**
@@ -110,6 +103,7 @@ function registerIpc(db, workspaceId, storageDir) {
     hotkey, hotkeySaved: saved, hotkeyDefault: hotkeys.DEFAULT_HOTKEY, hotkeyNote: null, autoStart, dev: false,
     capture: { paused, error: false, skipped: null },
     skipSecrets, neverFrom, recentPrograms: ["chrome.exe", "keepass.exe"], knowsPrograms: true, forgetMinutes: 10,
+    encryption: { on: true, possible: true, keySaved: false },
     storageDir, logFile: path.join(os.tmpdir(), "clipcanvas.log"),
     stats: { clips: 1200, dbBytes: 5.2e6, imageBytes: 1.24e8, images: 90 },
     version: "0.0.0-verify", versions: process.versions,
@@ -146,6 +140,7 @@ function registerIpc(db, workspaceId, storageDir) {
     openLog() {},
     openHomepage() {},
     openSettings() {},
+    openRecovery: () => { settingsCalls.push("recovery"); },
     openStorage() {},
     hideWindow() {},
   });
@@ -421,8 +416,10 @@ const SETTINGS = `(async () => {
   await sleep(150);
   out.never.secretsOff = !secrets.checked;
   secrets.click();
+  document.getElementById("encryption").click();
   document.getElementById("forget").click();
   await sleep(150);
+  out.encryption = ["encryption-name", "encryption-hint", "encryption"].map((id) => document.getElementById(id).textContent).join(" / ");
   out.forget = document.getElementById("forget-name").textContent;
   return out;
 })()`;
@@ -433,7 +430,7 @@ app.whenReady().then(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "clipcanvas-verify-"));
     dbPath = path.join(tmpDir, "clipcanvas.db");
     storageDir = path.join(tmpDir, "storage");
-    db = new ClipDatabase(dbPath, storageDir);
+    db = new ClipDatabase(dbPath, storageDir, databaseKey(newSecret()));
     const seeded = seedDatabase(db, storageDir, { nativeImage });
     // The seed stores pictures only, as a database from before thumbnails
     // would have them; this is the app's own catching-up, run to the end.
@@ -442,10 +439,11 @@ app.whenReady().then(async () => {
     console.log(`[verify] synthetic database: ${seeded.clips} clips, ${seeded.images} of them images, ` +
                 `${backfill.made} thumbnails made`);
   } else {
-    dbPath = copyDb();
+    dbPath = path.join(os.tmpdir(), "clipcanvas-verify-" + Date.now() + ".db");
+    const key = liveCopy(dbPath, SRC_DB);
     storageDir = LIVE_STORE;
-    console.log("[verify] copied database ->", path.basename(dbPath));
-    db = new ClipDatabase(dbPath, storageDir);
+    console.log(`[verify] copied ${key ? "encrypted " : ""}database ->`, path.basename(dbPath));
+    db = new ClipDatabase(dbPath, storageDir, key);
   }
   // The app's handler, with a note of what the window asked it for.
   const requested = [];
@@ -1019,6 +1017,8 @@ app.whenReady().then(async () => {
     ok("a program is added from there or by choosing it, and taken off again",
        st.never.added === "chrome,KeePass" && st.never.chosen === "chrome,KeePass,Vault" && st.never.removed === "KeePass,Vault");
     ok("the Forget button names the time, and asks the app", st.forget === "Forget the last 10 minutes" && settingsCalls.includes("forget"), st.forget);
+    ok("says the database is encrypted, that the key is not saved yet, and opens its window",
+       /^Encrypted database .*haven't saved the recovery key.* Recovery key…$/.test(st.encryption) && settingsCalls.includes("recovery"), st.encryption);
     if (SHOTS) {
       await sw.webContents.executeJavaScript("document.getElementById('hotkey-msg').textContent = ''; document.getElementById('hotkey-msg').className = 'msg'");
       fs.mkdirSync(SHOTS, { recursive: true });
@@ -1029,6 +1029,104 @@ app.whenReady().then(async () => {
     if (!KEEP_OPEN) sw.destroy();
   } catch (err) {
     ok("settings probe", false, err.message);
+  }
+
+  // ── The recovery key window ─────────────────────────────────────────────
+  console.log("\n-- recovery key window --");
+  try {
+    const KEY = recoveryKey(newSecret());
+    const calls = [];
+    let mode, saved, broken;
+    registerHandlers(ipcMain, recoveryHandlers({
+      recoveryState: () => ({ mode, key: mode === "unlock" ? null : KEY, saved }),
+      copyRecoveryKey: () => { calls.push("copy"); },
+      saveRecoveryKey: () => { calls.push("save"); return true; },
+      recoveryKeySaved: () => { calls.push("saved"); saved = true; },
+      encrypt: () => { calls.push("encrypt"); if (broken) throw new Error("The disk is full."); mode = "show"; },
+      unlock: (key) => { calls.push("unlock " + key); return key === KEY; },
+      startNew: () => { calls.push("new"); },
+    }));
+    const open = async (m, s) => {
+      mode = m; saved = s; calls.length = 0;
+      const w = new BrowserWindow({
+        width: 560, height: 440, useContentSize: true, show: false,
+        webPreferences: {
+          preload: path.join(__dirname, "..", "src", "main", "preload-recovery.js"),
+          contextIsolation: true, nodeIntegration: false, sandbox: true, offscreen: OSR,
+        },
+      });
+      w.webContents.on("console-message", (e) => {
+        if (e.level === "warning" || e.level === "error") errors.push("recovery: " + e.message);
+      });
+      await w.loadFile(path.join(__dirname, "..", "src", "renderer", "recovery.html"));
+      const js = (code) => w.webContents.executeJavaScript(code, true);
+      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      await pause(150);
+      return {
+        w,
+        click: async (id) => { await js(`document.getElementById("${id}").click()`); await pause(200); },
+        type: (text) => js(`{ const e = document.getElementById("entry"); e.value = ${JSON.stringify(text)}; e.dispatchEvent(new Event("input")); }`),
+        see: () => js(`(() => {
+          const $ = (id) => document.getElementById(id), shown = (id) => $(id).offsetParent !== null;
+          return { title: $("title").textContent, key: [...$("key").children].map((e) => e.textContent).join("-"),
+            keyShown: shown("key"), entryShown: shown("entry"), confirm: shown("confirm"), later: shown("later"),
+            go: $("go").textContent, can: !$("go").disabled, note: $("note").textContent, error: $("error").textContent,
+            fits: document.documentElement.scrollHeight <= innerHeight && $("key").scrollWidth <= $("key").clientWidth };
+        })()`),
+        shot: async (name) => {
+          if (!SHOTS) return;
+          fs.mkdirSync(SHOTS, { recursive: true });
+          await pause(200);
+          fs.writeFileSync(path.join(SHOTS, name), (await w.webContents.capturePage()).toPNG());
+        },
+      };
+    };
+
+    let r = await open("encrypt", false);
+    let s = await r.see();
+    ok("an unencrypted history: shows the key, and waits until it is saved",
+       s.keyShown && s.key === KEY && s.confirm && !s.can && s.go === "Encrypt" && s.fits, JSON.stringify(s));
+    await r.shot("recovery-encrypt.png");
+    await r.click("copy");
+    const copied = (await r.see()).note;
+    await r.click("save");
+    ok("the key can be copied and saved to a file", calls.join() === "copy,save" && /Copied/.test(copied) && (await r.see()).note === "Saved.");
+    await r.click("go");
+    ok("nothing is encrypted before that", calls.join() === "copy,save");
+    broken = true;
+    await r.click("have");
+    await r.click("go");
+    s = await r.see();
+    ok("a failure is told, and can be tried again", s.error === "Nothing was changed. The disk is full." && s.can && s.go === "Encrypt", s.error);
+    broken = false;
+    await r.click("go");
+    s = await r.see();
+    ok("then it is encrypted, and says so", calls.join() === "copy,save,saved,encrypt,encrypt" && s.title === "Your history is encrypted" && !s.confirm && s.go === "Done" && !s.error, JSON.stringify(s));
+    const closed = new Promise((done) => r.w.once("closed", () => done(true)));
+    r.click("go").catch(() => {});
+    ok("Done closes the window", await Promise.race([closed, new Promise((done) => setTimeout(done, 3000, false))]));
+
+    r = await open("show", false);
+    s = await r.see();
+    ok("a new history: shows the key until it is saved", s.key === KEY && s.confirm && s.later && !s.can && s.title === "Your recovery key" && s.fits);
+    await r.shot("recovery-show.png");
+    r.w.destroy();
+
+    r = await open("unlock", false);
+    s = await r.see();
+    ok("a locked history: asks for the key and shows none", s.entryShown && !s.keyShown && !s.key && !s.can && s.fits, JSON.stringify(s));
+    await r.type("ABCD");
+    await r.click("go");
+    s = await r.see();
+    ok("a wrong one is refused", calls.join() === "unlock ABCD" && /doesn't open/.test(s.error), s.error);
+    await r.shot("recovery-unlock.png");
+    await r.type(KEY);
+    await r.click("go");
+    await r.click("new");
+    ok("the right one is passed on, and a new history can be started", calls.slice(1).join() === `unlock ${KEY},new` && !(await r.see()).error);
+    r.w.destroy();
+  } catch (err) {
+    ok("recovery key window probe", false, err.stack);
   }
 
   // Electron itself must accept the default shortcut. (Registered for a moment

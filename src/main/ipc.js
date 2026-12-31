@@ -36,6 +36,7 @@
  * @param {function} host.openLog          () => void
  * @param {function} host.openHomepage     () => void
  * @param {function} host.openSettings     () => void
+ * @param {function} host.openRecovery     () => void, the window of recoveryHandlers
  * @param {function} host.openStorage      () => void
  * @param {function} host.hideWindow       () => void
  * @returns {Object<string, function>} channel -> handler
@@ -78,6 +79,33 @@ function ipcHandlers(host) {
     "app:openLog": () => host.openLog(),
     "app:openHomepage": () => host.openHomepage(),
     "window:openSettings": () => host.openSettings(),
+    "window:openRecovery": () => host.openRecovery(),
+  };
+}
+
+/**
+ * The channels of the recovery key window. A table of their own: they answer
+ * before there is a database, while the history is locked, and only that
+ * window's preload (preload-recovery.js) can call them.
+ *
+ * @param {object}   host
+ * @param {function} host.recoveryState   () => { mode: "unlock" | "encrypt" | "show", key, saved }
+ * @param {function} host.copyRecoveryKey () => put the key on the clipboard
+ * @param {function} host.saveRecoveryKey () => bool, after a file dialog
+ * @param {function} host.recoveryKeySaved () => void, its owner says they have it
+ * @param {function} host.encrypt         () => void, convert the history
+ * @param {function} host.unlock          (key) => bool
+ * @param {function} host.startNew        () => void, after asking
+ */
+function recoveryHandlers(host) {
+  return {
+    "recovery:state": () => host.recoveryState(),
+    "recovery:copy": () => host.copyRecoveryKey(),
+    "recovery:save": () => host.saveRecoveryKey(),
+    "recovery:saved": () => host.recoveryKeySaved(),
+    "recovery:encrypt": async () => { await host.encrypt(); return host.recoveryState(); },
+    "recovery:unlock": (key) => host.unlock(key),
+    "recovery:startNew": () => host.startNew(),
   };
 }
 
@@ -100,4 +128,4 @@ function registerIpc(ipcMain, table, onError = () => {}) {
   }
 }
 
-module.exports = { ipcHandlers, registerIpc };
+module.exports = { ipcHandlers, recoveryHandlers, registerIpc };

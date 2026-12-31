@@ -3,6 +3,7 @@
 //
 //   src/main/ipc.js      the table of channels the main process answers
 //   src/main/preload.js  the functions the windows are given, one per channel
+//                        (preload-recovery.js for the recovery key window)
 //   main.js / renderer   the events sent, and the events listened for
 //
 // A sandboxed preload cannot require ipc.js, so it names the channels again by
@@ -15,7 +16,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { ipcHandlers, registerIpc } = require(path.join(__dirname, "..", "src", "main", "ipc.js"));
+const { ipcHandlers, recoveryHandlers, registerIpc } = require(path.join(__dirname, "..", "src", "main", "ipc.js"));
 
 let failures = 0;
 const ok = (name, cond, detail) => {
@@ -51,6 +52,12 @@ const all = (source, re) => [...source.matchAll(re)].map((m) => m[1]);
   ok("every channel answered is one the windows may call", diff(answered, allowed).length === 0,
      diff(answered, allowed).join(", "));
   ok("no channel is offered twice", new Set(allowed).size === allowed.length);
+
+  const recovery = Object.keys(recoveryHandlers(host));
+  const offered = all(read("src", "main", "preload-recovery.js"), /safeInvoke\("([^"]+)"/g);
+  ok("the recovery key window may call just the channels answered for it",
+     diff(offered, recovery).length === 0 && diff(recovery, offered).length === 0, offered.join(", "));
+  ok("no other window may call them", diff(recovery, allowed).length === recovery.length);
 
   console.log("\n-- events --");
   const sent = [...new Set(all(main, /broadcast\("([^"]+)"/g))];

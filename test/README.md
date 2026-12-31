@@ -6,6 +6,7 @@ The checks. Nothing here ships in the app.
 test/
   verify-*.js, capture-demo.js   the checks (below)
   fake-clipboard.js              stands in for the real clipboard
+  live-copy.js                   a copy of your own database, for the checks that can use one
   seed-db.js                     builds the synthetic database verify-app.js can run on
 ```
 
@@ -21,13 +22,14 @@ test/
 | `verify-ipc.js` | Node | That the channels the main process answers, the ones the preload offers, and the events sent and listened for all agree |
 | `verify-asset-protocol.js` | Node | The `clip-asset://` handler: serves stored images with the headers the canvas needs, and nothing outside the storage folder, however the path is spelled |
 | `verify-db.js` | Electron | The migrations since schema v5, stored categories, the per-day queries the canvas loads through, storage figures, one card per text per day, search on a broad query, one file for identical pictures, the watcher saving into the database (repeats, deleted clips, a save that fails), the program each clip came from, forgetting the last minutes and leaving nothing of deleted text in the file, and the query plans of everything that runs on every copy; `--live` also migrates a copy of your database |
-| `verify-app.js` | Electron | The whole app — database, IPC, preload, renderer, canvas — against a **copy** of your database, or against synthetic clips when there is none (a fresh clone, CI, or `--synthetic`): opens on today, loads a year, a new copy moves nothing else, search reveals a clip, thumbnails and text render, the Settings window records, refuses and resets a shortcut, its privacy list and switches work, a copy left out is announced, a forgotten clip leaves the canvas, and the watcher can run on this Electron's clipboard |
+| `verify-vault.js` | Electron | Encryption: the recovery key, the key file, opening with the right key, a wrong one and none, starting anew, converting an unencrypted history with every row kept and nothing readable left, failures and being cut off at every step of that, and what it costs; `--live` also converts a copy of your database |
+| `verify-app.js` | Electron | The whole app — database, IPC, preload, renderer, canvas — against a **copy** of your database, or against synthetic clips when there is none (a fresh clone, CI, or `--synthetic`): opens on today, loads a year, a new copy moves nothing else, search reveals a clip, thumbnails and text render, the Settings window records, refuses and resets a shortcut, its privacy list and switches work, the recovery key window encrypts, shows the key and asks for it, a copy left out is announced, a forgotten clip leaves the canvas, and the watcher can run on this Electron's clipboard |
 | `capture-demo.js` | Electron | The README screenshots, taken from the demo page and its synthetic clips |
 
 ```bash
-npm test                          # the six Node checks
+npm test                          # the seven Node checks
 npm run lint                      # ESLint
-npm run test:db                   # the database check
+npm run test:db                   # the database and encryption checks
 npm run verify:app                # the end-to-end check
 npm run screenshots               # rewrite docs/*.png
 ```
