@@ -51,6 +51,7 @@ const pkg = require("../../package.json");
 const IS_DEV = process.argv.includes("--dev");
 const AT_SIGN_IN = "--hidden"; // passed by the start-with-Windows entry
 const FORGET_MINUTES = 10;
+const QUICK_PREPARE_MS = 5000; // after the main window, which comes first
 
 let win = null;
 let tray = null;
@@ -152,6 +153,7 @@ function run(database) {
     db, workspaces, paste: loadPaste(), copyBack,
     onWindow: (w) => logRendererErrors(w.webContents, "quick paste"),
   });
+  setTimeout(() => quick.prepare(), QUICK_PREPARE_MS);
   startShortcuts();
   createTray();
   startClipboardWatcher();

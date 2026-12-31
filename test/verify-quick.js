@@ -117,8 +117,11 @@ app.whenReady().then(async () => {
 
   try {
     console.log("\n-- opening --");
+    quick.prepare();
+    ok("made beforehand, it is not shown", !!quick.win && !quick.win.isVisible());
     quick.toggle();
-    for (let i = 0; i < 100 && !(quick.win.isVisible() && (await see()).rows.length); i++) await wait(50);
+    ok("wanted before it is ready, it waits", !quick.win.isVisible());
+    for (let i = 0; i < 600 && !(quick.win.isVisible() && (await see()).rows.length); i++) await wait(50);
     let s = await see();
     ok("it opens on the newest clips, the newest one chosen",
        s.rows[0].startsWith("the newest thing") && s.rows[1].startsWith("Image 900x500") && s.rows[2] === "the one before" && s.active === 0,
@@ -144,6 +147,10 @@ app.whenReady().then(async () => {
 
     console.log("\n-- typing --");
     await open();
+    s = await see();
+    ok("from then on it shows at once", (() => { quick.toggle(); const shown = !quick.win.isVisible(); quick.toggle(); return shown && quick.win.isVisible(); })());
+    await wait(300);
+    calls.length = 0;
     s = await see();
     ok("opened again it starts over", s.query === "" && s.active === 0 && s.rows.length === 60 && s.typing, `${s.rows.length} rows`);
     await type("wifi");

@@ -7,8 +7,9 @@
 // goes on the clipboard first, and stays there: where pasting for you is not
 // possible (paste.js), Ctrl+V still works, and a notification says so.
 //
-// The window is made the first time it is wanted and only hidden after that,
-// so it opens at once from then on.
+// Making a window takes a second or more, and whatever is typed meanwhile would
+// end up in the other program. So it is made soon after the start (prepare),
+// and from then on only shown and hidden.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const path = require("path");
@@ -34,7 +35,13 @@ class QuickPaste {
     Object.assign(this, { electron, webPreferences, db, workspaces, copyBack, onWindow });
     this.keys = paste;
     this.win = null;
-    this.target = null; // the window to paste into
+    this.ready = false;  // it can be shown
+    this.wanted = false; // and is to be, as soon as it can
+    this.target = null;  // the window to paste into
+  }
+
+  prepare() {
+    if (!this.win) this.create();
   }
 
   toggle() {
@@ -43,8 +50,8 @@ class QuickPaste {
 
   open() {
     this.target = this.keys && this.keys.front();
-    if (!this.win) this.create();
-    else this.show();
+    this.prepare();
+    if (this.ready) this.show(); else this.wanted = true;
   }
 
   create() {
@@ -57,14 +64,18 @@ class QuickPaste {
       webPreferences: { ...this.webPreferences, preload: path.join(__dirname, "preload-quick.js") },
     });
     win.loadFile(path.join(__dirname, "..", "renderer", "quick.html"));
-    win.once("ready-to-show", () => this.show());
+    win.once("ready-to-show", () => {
+      this.ready = true;
+      if (this.wanted) this.show();
+    });
     win.on("blur", () => win.hide()); // another program was clicked
-    win.on("closed", () => { this.win = null; });
+    win.on("closed", () => { this.win = null; this.ready = false; });
     this.onWindow(win);
   }
 
   /** On the screen the mouse is on, a little above the middle. */
   show() {
+    this.wanted = false;
     const { screen } = this.electron;
     const { x, y, width, height } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
     this.win.setBounds({
