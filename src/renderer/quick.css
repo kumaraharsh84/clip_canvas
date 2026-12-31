@@ -1,0 +1,53 @@
+/* ─── src/renderer/quick.css ──────────────────────────────────────────────────
+   The quick paste window. Colours and form controls come from theme.css.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+html { color-scheme: dark; } /* the scroll bar */
+html, body { margin: 0; height: 100%; background: var(--panel); color: var(--ink); font: 13px var(--sans); }
+body { display: flex; flex-direction: column; border: 1px solid #33424f; overflow: hidden; }
+
+#query {
+  flex: none;
+  padding: 13px 16px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  font-size: 16px;
+  outline: none;
+}
+#query::placeholder { color: #5d7287; }
+
+#list { flex: 1; overflow-y: auto; padding: 5px; }
+.clip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.clip.active { background: #22303c; box-shadow: inset 2px 0 0 var(--accent); }
+.clip .text { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.clip .title { font-weight: 600; margin-right: 8px; }
+.clip .body { color: #a9bac8; font: 12px var(--mono); }
+.clip img { flex: none; width: 52px; height: 30px; object-fit: cover; border-radius: 3px; background: #0a0d11; }
+.clip .mark { flex: none; color: var(--warn); font-size: 11px; }
+.clip .when { flex: none; color: var(--dim); font: 11px var(--mono); }
+
+#note { margin: 0; padding: 26px 16px; text-align: center; color: var(--dim); }
+#note:empty { display: none; }
+#note.error { color: var(--danger); padding: 8px 16px; }
+
+footer { flex: none; padding: 7px 14px; border-top: 1px solid var(--edge); color: var(--dim); font-size: 11px; }
+kbd {
+  font: 11px var(--mono);
+  color: var(--ink);
+  background: #0e1319;
+  border: 1px solid #33424f;
+  border-radius: 3px;
+  padding: 0 5px;
+  margin: 0 3px 0 0;
+}
+footer kbd:not(:first-child, :nth-child(2)) { margin-left: 12px; }
