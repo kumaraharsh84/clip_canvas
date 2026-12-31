@@ -17,15 +17,7 @@
 <header id="topbar">
   <div class="brand"><img src="../assets/logo-small.svg" alt="" width="20" height="20">ClipCanvas</div>
 
-  <label class="field">
-    <span>Workspace</span>
-    <select id="workspace"></select>
-  </label>
-
-  <label class="field">
-    <span>Board</span>
-    <select id="board"><option value="">All boards</option></select>
-  </label>
+  <button id="workspace" popovertarget="workspaces" title="Workspaces: what you are looking at"><span class="dot"></span><span class="name"></span></button>
 
   <label class="field">
     <span>Show</span>
@@ -51,6 +43,17 @@
   <button id="settings" title="Settings (Ctrl+,)">Settings</button>
   <span id="status"></span>
 </header>
+
+<div id="workspaces" class="menu" popover>
+  <div id="workspace-list"></div>
+  <form id="workspace-new">
+    <input id="workspace-name" placeholder="New workspace, for a project say" maxlength="40" autocomplete="off" aria-label="Name of a new workspace">
+    <button>Add</button>
+  </form>
+  <p id="workspace-error" role="alert"></p>
+  <button id="workspace-settings" class="link">Rename, colour or delete…</button>
+</div>
+<div id="move" class="menu" popover></div>
 
 <main id="stage">
   <div id="time-container"></div>
@@ -84,6 +87,7 @@
       <button id="d-star">Star</button>
       <button id="d-pin">Pin</button>
       <button id="d-archive">Archive</button>
+      <button id="d-move" title="Move to another workspace">Move…</button>
       <button id="d-delete" class="danger" title="Move to Trash (Del)">Delete</button>
       <button id="d-restore" hidden>Restore</button>
     </div>
@@ -100,6 +104,22 @@
 
   <div id="timeline"></div>
 </main>
+
+<dialog id="welcome" aria-labelledby="welcome-title">
+  <form>
+    <h1 id="welcome-title">What will you use ClipCanvas for?</h1>
+    <p>Everything you copy is saved on this computer, on a calendar you can zoom into.
+      Workspaces keep different things apart, and you can change them at any time.</p>
+    <div class="uses">
+      <label class="use"><input type="checkbox" checked disabled><b>Everyday copying</b><span>Personal, always there. Copies go here until you choose another.</span></label>
+      <label class="use"><input type="checkbox" value="Work"><b>Work</b><span>A workspace of its own for the job.</span></label>
+      <label class="use"><input type="checkbox" value="Study"><b>Study</b><span>Notes, sources and links.</span></label>
+      <label class="use"><input type="checkbox" id="welcome-project"><b>A project</b><input id="welcome-name" type="text" placeholder="Its name" maxlength="40" autocomplete="off" aria-label="Name of the project"></label>
+    </div>
+    <p id="welcome-keys"></p>
+    <button class="primary">Start</button>
+  </form>
+</dialog>
 
 <dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-why">
   <b id="ask-title"></b>

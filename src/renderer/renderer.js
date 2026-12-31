@@ -27,7 +27,9 @@
 
   const $ = (id) => document.getElementById(id);
   const el = {
-    workspace: $("workspace"), board: $("board"), filter: $("filter"),
+    workspace: $("workspace"), filter: $("filter"),
+    workspaces: $("workspaces"), workspaceList: $("workspace-list"), workspaceNew: $("workspace-new"),
+    workspaceName: $("workspace-name"), workspaceError: $("workspace-error"), move: $("move"), dMove: $("d-move"),
     search: $("search"), today: $("today"), fit: $("fit"), reload: $("reload"),
     capture: $("capture"), emptyTrash: $("empty-trash"), settings: $("settings"),
     status: $("status"),
@@ -40,14 +42,17 @@
     dCopy: $("d-copy"), dStar: $("d-star"), dPin: $("d-pin"),
     dArchive: $("d-archive"), dDelete: $("d-delete"), dRestore: $("d-restore"),
     dRead: $("d-read"), dText: $("d-text"), dWords: $("d-words"), dCopyText: $("d-copy-text"),
-    ask: $("ask"), askTitle: $("ask-title"), askWhy: $("ask-why"),
+    welcome: $("welcome"), ask: $("ask"), askTitle: $("ask-title"), askWhy: $("ask-why"),
   };
 
   let tc = null;
   let selected = null;
   let selectedNode = null;
   let marks = [];       // several clips selected together; then `selected` is null
-  const undoable = [];  // the ids of each delete, newest last
+  const undoable = [];  // each delete, { ids }, and each move, { ids, from }, newest last
+  let ws = null;        // { list, viewing, savingTo }, as workspaces.js answers it
+  let switched = null;  // the clips of the workspace last switched to, loaded
+  let everywhere = false; // whether search looks in every workspace
   let barTimer = null;
   let refreshTimer = null;
   let infoRaf = null;
@@ -56,6 +61,7 @@
   let searchSeq = 0;
   let hits = [];
   let activeHit = -1;
+  let capture = null;   // the last state setCaptureUi was given
   let paused = false;
   let skippedAt = null; // when the last copy left out on purpose was made
   let notice = "";      // about it, until it has been shown
@@ -88,54 +94,136 @@
 
     wireEvents();
     await Promise.all([
-      loadWorkspaces(),
-      api.capture.state().then(setCaptureUi),
-      api.settings.get().then((s) => { dev = s.dev; }),
+      api.workspaces.get().then(setWorkspaces).then(api.capture.state).then(setCaptureUi),
+      api.settings.get().then((s) => {
+        dev = s.dev;
+        if (s.welcome) showWelcome(s);
+      }),
     ]);
     // The app opens on today: the current day is the working place, and the
     // rest of history is one zoom-out away.
     await tc.setSource(makeSource(), { view: "today" });
   }
 
-  // ── Data ───────────────────────────────────────────────────────────────────
-  async function loadWorkspaces() {
-    const ws = await api.workspaces.list();
-    el.workspace.innerHTML = ws
-      .map((w) => `<option value="${w.id}">${esc(w.name)} (${w.clip_count})</option>`)
-      .join("");
-
-    // One workspace is no choice: the control appears with the second one.
-    el.workspace.parentElement.hidden = ws.length < 2;
-
-    const active = ws.find((w) => w.is_default && w.clip_count > 0) ||
-                   ws.find((w) => w.clip_count > 0) || ws[0];
-    if (active) {
-      el.workspace.value = String(active.id);
-      await api.workspaces.setActive(active.id);
-    }
-    await loadBoards();
+  /** The first launch: a workspace for each use its owner names, then get out of the way. */
+  function showWelcome({ shortcuts }) {
+    const project = $("welcome-project"), name = $("welcome-name");
+    const keys = (acc) => acc.split("+").map((k) => (k === "Super" ? "Win" : k)).join(" + ");
+    const { open, quick } = shortcuts;
+    $("welcome-keys").textContent = [
+      open.hotkey && `${keys(open.hotkey)} opens this window from any app.`,
+      quick.hotkey && `${keys(quick.hotkey)} pastes something you copied before.`,
+    ].filter(Boolean).join(" ");
+    name.addEventListener("input", () => { project.checked = !!name.value.trim(); });
+    el.welcome.querySelector("form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const uses = [...el.welcome.querySelectorAll(".use input[value]:checked")].map((i) => i.value);
+      if (project.checked && name.value.trim()) uses.push(name.value);
+      for (const use of uses) await api.workspaces.create(use).catch(() => {}); // the same name twice
+      el.welcome.close();
+    });
+    // Esc closes it too: whatever was answered, it is not asked again.
+    el.welcome.addEventListener("close", () => api.app.welcomed(), { once: true });
+    el.welcome.showModal();
   }
 
-  async function loadBoards() {
-    const boards = await api.boards.list();
-    el.board.innerHTML = '<option value="">All boards</option>' +
-      boards.map((b) => `<option value="${b.id}">${esc(b.name)} (${b.clip_count})</option>`).join("");
-    el.board.parentElement.hidden = boards.length === 0;
+  // ── Workspaces ─────────────────────────────────────────────────────────────
+  // Which one is looked at and which one copies go to are chosen apart
+  // (workspaces.js): the button on the left shows the first, the capture button
+  // the second.
+  function setWorkspaces(state) {
+    ws = state;
+    const many = ws.list.length > 1;
+    el.workspace.querySelector(".dot").style.background = viewed().color;
+    el.workspace.querySelector(".name").textContent = viewed().name;
+    el.dMove.hidden = !many || !!(selected && selected.deleted_at);
+    el.workspaceList.replaceChildren(...ws.list.map((w) => {
+      const pick = workspaceButton(w, w.id === ws.viewing, () => { el.workspaces.hidePopover(); view(w.id); });
+      if (!many) return h("div", "item", pick);
+      const saving = w.id === ws.savingTo;
+      const save = h("button", "save" + (saving ? " on" : ""), saving ? "✓ saving here" : "Save here");
+      save.disabled = saving;
+      save.title = saving ? "What you copy is saved here" : `Save what you copy in ${w.name} from now on`;
+      save.addEventListener("click", () => api.workspaces.saveTo(w.id));
+      return h("div", "item", pick, save);
+    }));
+  }
+
+  function viewed() { return ws.list.find((w) => w.id === ws.viewing); }
+
+  function workspaceButton(w, on, click) {
+    const dot = h("span", "dot");
+    dot.style.background = w.color;
+    const b = h("button", "pick" + (on ? " on" : ""), dot, h("span", "name", w.name), h("span", "n", w.clip_count.toLocaleString()));
+    b.addEventListener("click", click);
+    return b;
   }
 
   /**
-   * What the canvas loads through: the current board and filter. The main
-   * process adds the active workspace (ipc.js).
+   * Main says what changed, here or in Settings. Another one in view: load its
+   * clips. A change made here arrives twice, as the answer and as the event;
+   * whichever comes first loads, and both wait for that.
+   */
+  async function onWorkspaces(state) {
+    const was = ws.viewing;
+    if (state.savingTo !== ws.savingTo) el.bar.hidden = true; // it may say where copies went until now
+    setWorkspaces(state);
+    setCaptureUi(capture);
+    if (ws.viewing !== was) { deselect(); switched = resource(); }
+    await switched;
+  }
+
+  async function view(id) {
+    if (id !== ws.viewing) await onWorkspaces(await api.workspaces.view(id));
+  }
+
+  async function addWorkspace() {
+    try {
+      const { created } = await api.workspaces.create(el.workspaceName.value);
+      el.workspaceName.value = "";
+      el.workspaces.hidePopover();
+      await view(created);
+      const { name } = viewed();
+      showBar(`${name} is ready. Copies still go to ${savingTo().name}.`,
+        [[`Save them in ${name}`, () => { el.bar.hidden = true; api.workspaces.saveTo(created); }]], 12000);
+    } catch (err) {
+      el.workspaceError.textContent = err.message;
+    }
+  }
+
+  function savingTo() { return ws.list.find((w) => w.id === ws.savingTo); }
+
+  /** Offer the other workspaces for the selection, beside the button that was pressed. */
+  function offerMove(button) {
+    el.move.replaceChildren(...ws.list.filter((w) => w.id !== ws.viewing).map((w) =>
+      h("div", "item", workspaceButton(w, false, () => { el.move.hidePopover(); moveSelected(w); }))));
+    el.move.showPopover({ source: button });
+  }
+
+  async function moveSelected(to) {
+    const ids = selection(false).map((c) => c.id);
+    if (!ids.length) return;
+    undoable.push({ ids, from: ws.viewing });
+    deselect();
+    await api.clips.move(ids, to.id);
+    refreshSoon();
+    showBar(`${clipsText(ids.length)} moved to ${to.name}`, [["Undo", undo]], 8000);
+  }
+
+  // ── Data ───────────────────────────────────────────────────────────────────
+  /**
+   * What the canvas loads through: the current filter. The main process adds
+   * the workspace in view (ipc.js).
    */
   function makeSource() {
-    const opts = { boardId: Number(el.board.value) || undefined, filter: el.filter.value };
+    const opts = { filter: el.filter.value };
     return {
       dayCounts: () => api.clips.dayCounts(opts),
       forDays: (days) => api.clips.forDays({ ...opts, days }),
     };
   }
 
-  /** Filters, workspace or board changed: same place in time, different clips. */
+  /** The filter or the workspace changed: same place in time, different clips. */
   async function resource() {
     el.emptyTrash.hidden = el.filter.value !== "trash";
     status("loading…");
@@ -159,7 +247,9 @@
       el.empty.innerHTML = el.filter.value === "trash"
         ? "<b>Trash is empty</b>"
         : el.filter.value === "active"
-          ? "<b>No clips here yet</b><div>Copy something — it lands on today automatically.</div>"
+          ? `<b>No clips here yet</b><div>${ws.viewing === ws.savingTo
+              ? "Copy something — it lands on today automatically."
+              : `What you copy is saved in ${esc(savingTo().name)}. Choose <i>Save here</i> in the menu above to change that.`}</div>`
           : "<b>Nothing matches this filter</b>";
     }
   }
@@ -176,9 +266,11 @@
    * saved; skipped is the last copy left out on purpose, { at, why } or null.
    */
   function setCaptureUi(s) {
+    capture = s;
     paused = s.paused;
     const error = !paused && s.error;
-    el.capture.textContent = error ? "Capture error" : paused ? "Capture paused" : "Capturing";
+    el.capture.replaceChildren(h("span", "capture-text", error ? "Capture error" : paused ? "Capture paused"
+      : ws.list.length > 1 ? `Saving to ${savingTo().name}` : "Capturing"));
     el.capture.classList.toggle("paused", paused);
     el.capture.classList.toggle("error", error);
     el.capture.title = error
@@ -289,6 +381,7 @@
     const trashed = !!clip.deleted_at;
     el.dDelete.hidden = trashed;
     el.dRestore.hidden = !trashed;
+    el.dMove.hidden = trashed || ws.list.length < 2;
 
     el.dMeta.textContent =
       `#${clip.id} · ${fmtBytes(clip.file_size_bytes)}` +
@@ -355,7 +448,10 @@
       return;
     }
     showBar(`${clipsText(clips.length)} selected` + (leftOut ? ` · ${leftOut} starred, pinned or named left out` : ""), [
-      el.filter.value === "trash" ? ["Restore", restoreSelected] : ["Delete", deleteSelected, "danger"],
+      ...(el.filter.value === "trash" ? [["Restore", restoreSelected]] : [
+        ["Delete", deleteSelected, "danger"],
+        ...(ws.list.length > 1 ? [["Move…", (e) => offerMove(e.currentTarget)]] : []),
+      ]),
       ["Clear", deselect],
     ]);
   }
@@ -373,7 +469,7 @@
     const clips = selection(false);
     if (!clips.length || (clips.some(isImportant) && !(await sureToDelete(clips)))) return;
     const ids = clips.map((c) => c.id);
-    undoable.push(ids);
+    undoable.push({ ids });
     deselect();
     await api.clips.remove(ids);
     refreshSoon();
@@ -411,11 +507,19 @@
 
   function restoreSelected() { restore(selection(true).map((c) => c.id)); }
 
-  /** Bring back the last delete, then the one before it, and so on. */
-  function undo() {
-    const ids = undoable.pop();
-    if (ids) restore(ids);
-    else showBar("Nothing to undo", [], 3000);
+  /** Take back the last delete or move, then the one before it, and so on. */
+  async function undo() {
+    const last = undoable.pop();
+    if (!last) { showBar("Nothing to undo", [], 3000); return; }
+    if (!last.from) { restore(last.ids); return; }
+    deselect();
+    try {
+      await api.clips.move(last.ids, last.from);
+      showBar(`${clipsText(last.ids.length)} moved back to ${ws.list.find((w) => w.id === last.from).name}`, [], 3000);
+    } catch (err) {
+      showBar(err.message, [], 5000);
+    }
+    refreshSoon();
   }
 
   /** Clips deleted for good from the tray or Settings: let go of them here too. */
@@ -423,7 +527,7 @@
     const gone = new Set(ids);
     if ((selected && gone.has(selected.id)) || marks.some((c) => gone.has(c.id))) deselect();
     undoable.splice(0, undoable.length,
-      ...undoable.map((batch) => batch.filter((id) => !gone.has(id))).filter((batch) => batch.length));
+      ...undoable.map((u) => ({ ...u, ids: u.ids.filter((id) => !gone.has(id)) })).filter((u) => u.ids.length));
     refreshSoon();
     showBar(`${clipsText(ids.length)} forgotten`, [], 4000);
   }
@@ -460,7 +564,7 @@
 
     let found;
     try {
-      found = await api.clips.search({ query: q, boardId: Number(el.board.value) || undefined });
+      found = await api.clips.search({ query: q, everywhere });
     } catch (err) {
       found = [];
       console.error(err);
@@ -470,14 +574,19 @@
     hits = found;
     activeHit = hits.length ? 0 : -1;
     el.results.hidden = false;
-    if (!hits.length) {
-      el.results.innerHTML = '<div class="result none"><div class="r-body">No matches</div></div>';
-      return;
-    }
-    el.results.innerHTML = hits.map((c, i) => `
+    const where = ws.list.length < 2 ? "" : `
+      <button id="everywhere">${everywhere
+        ? `Found in every workspace. Only search ${esc(viewed().name)}`
+        : `Found in ${esc(viewed().name)}. Search every workspace`}</button>`;
+    const elsewhere = (c) => {
+      const w = c.workspace_id !== ws.viewing && ws.list.find((x) => x.id === c.workspace_id);
+      return w ? `<span class="pill">${esc(w.name)}</span>` : "";
+    };
+    el.results.innerHTML = where + (hits.length ? "" : '<div class="result none"><div class="r-body">No matches</div></div>') + hits.map((c, i) => `
       <button class="result${i === 0 ? " active" : ""}" data-i="${i}" tabindex="-1">
         <div class="r-head">
           <span class="pill">${esc(c.type)}</span>
+          ${elsewhere(c)}
           ${c.is_archived ? '<span class="pill">archived</span>' : ""}
           ${c.copy_times ? `<span class="pill">×${c.copy_times.length}</span>` : ""}
           <span class="r-when">${whenText(c.created_at)}</span>
@@ -487,6 +596,11 @@
     for (const btn of el.results.querySelectorAll(".result[data-i]")) {
       btn.addEventListener("click", () => openHit(Number(btn.dataset.i)));
     }
+    if (where) $("everywhere").addEventListener("click", () => {
+      everywhere = !everywhere;
+      el.search.focus();
+      runSearch();
+    });
   }
 
   function moveHit(delta) {
@@ -497,7 +611,7 @@
     if (btns[activeHit]) btns[activeHit].scrollIntoView({ block: "nearest" });
   }
 
-  /** Fly to a search hit -- loading its day, and widening the filter if it hides it. */
+  /** Fly to a search hit -- in its workspace, loading its day, and widening the filter if it hides it. */
   async function openHit(i) {
     const hit = hits[i];
     if (!hit) return;
@@ -506,6 +620,7 @@
     const shown = { // a hit is never in Trash
       active: !hit.is_archived, starred: hit.is_starred, pinned: hit.is_pinned, archived: hit.is_archived, all: true,
     };
+    await view(hit.workspace_id);
     if (!shown[el.filter.value]) {
       el.filter.value = "all";
       await resource();
@@ -521,12 +636,17 @@
 
   // ── Events ─────────────────────────────────────────────────────────────────
   function wireEvents() {
-    el.workspace.addEventListener("change", async () => {
-      await api.workspaces.setActive(Number(el.workspace.value));
-      await loadBoards();
-      await resource();
+    api.on("workspaces:changed", onWorkspaces);
+    el.workspaceNew.addEventListener("submit", (e) => { e.preventDefault(); addWorkspace(); });
+    el.workspaces.addEventListener("toggle", async (e) => {
+      el.workspaceError.textContent = "";
+      if (e.newState === "open") setWorkspaces(await api.workspaces.get()); // the counts as they are now
     });
-    el.board.addEventListener("change", resource);
+    $("workspace-settings").addEventListener("click", () => {
+      el.workspaces.hidePopover();
+      api.window.openSettings();
+    });
+    el.dMove.addEventListener("click", () => offerMove(el.dMove));
     el.filter.addEventListener("change", resource);
     el.reload.addEventListener("click", resource);
     el.fit.addEventListener("click", () => tc.fitAll(true));
@@ -594,14 +714,15 @@
 
     // While a question is open, keys answer it and nothing else.
     window.addEventListener("keydown", (e) => {
-      if (!el.ask.open) return;
+      if (!el.ask.open && !el.welcome.open) return;
       e.stopPropagation();
-      if (e.ctrlKey) e.preventDefault(); // Ctrl+A would select the text of the whole window
+      if (e.ctrlKey && e.target.type !== "text") e.preventDefault(); // Ctrl+A would select the text of the whole window
     }, true);
 
     document.addEventListener("keydown", (e) => {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
       if (e.key === "Escape") {
+        if (document.querySelector(":popover-open")) return; // it closes by itself
         if (!el.results.hidden) { closeResults(); return; }
         if (marks.length || !el.details.hidden) {
           document.activeElement.blur(); // saves what is being typed

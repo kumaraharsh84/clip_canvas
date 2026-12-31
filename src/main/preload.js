@@ -18,7 +18,7 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-const EVENTS = ["clip:added", "clips:forgotten", "capture:changed", "settings:changed"];
+const EVENTS = ["clip:added", "clips:forgotten", "capture:changed", "settings:changed", "workspaces:changed"];
 
 async function safeInvoke(channel, ...args) {
   const res = await ipcRenderer.invoke(channel, ...args);
@@ -34,17 +34,19 @@ const api = {
   },
 
   workspaces: {
-    list: () => safeInvoke("workspaces:list"),
-    setActive: (id) => safeInvoke("workspaces:setActive", id),
-  },
-  boards: {
-    list: () => safeInvoke("boards:list"),
+    get: () => safeInvoke("workspaces:get"),
+    view: (id) => safeInvoke("workspaces:view", id),
+    saveTo: (id) => safeInvoke("workspaces:saveTo", id),
+    create: (name) => safeInvoke("workspaces:create", name),
+    update: (id, patch) => safeInvoke("workspaces:update", { id, patch }),
+    remove: (id) => safeInvoke("workspaces:remove", id),
   },
   clips: {
     search: (opts) => safeInvoke("clips:search", opts),
     update: (id, patch) => safeInvoke("clips:update", { id, patch }),
     remove: (ids) => safeInvoke("clips:delete", ids),
     restore: (ids) => safeInvoke("clips:restore", ids),
+    move: (ids, workspaceId) => safeInvoke("clips:move", { ids, workspaceId }),
     copyBack: (id) => safeInvoke("clips:copyBack", id),
     readImage: (id) => safeInvoke("clips:readImage", id),
     copyImageText: (id) => safeInvoke("clips:copyImageText", id),
@@ -72,6 +74,7 @@ const api = {
     chooseNeverFrom: () => safeInvoke("settings:chooseNeverFrom"),
   },
   app: {
+    welcomed: () => safeInvoke("app:welcomed"),
     openLog: () => safeInvoke("app:openLog"),
     openHomepage: () => safeInvoke("app:openHomepage"),
   },

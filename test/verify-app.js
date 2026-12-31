@@ -34,13 +34,12 @@ const os = require("os");
 const { ClipDatabase } = require("../src/main/db");
 const { registerAssetScheme, handleAssetProtocol } = require("../src/main/assetProtocol");
 const hotkeys = require("../src/main/hotkey");
-const { Shortcut } = require("../src/main/shortcut");
-const { ipcHandlers, recoveryHandlers, registerIpc: registerHandlers } = require("../src/main/ipc");
+const { recoveryHandlers, registerIpc: registerHandlers } = require("../src/main/ipc");
 const { newSecret, databaseKey, recoveryKey } = require("../src/main/dbkey");
 const { liveCopy } = require("./live-copy");
 const { seedDatabase } = require("./seed-db");
+const { standIn } = require("./stand-in");
 const { imageHash } = require("../src/main/clipwatch");
-const { programList } = require("../src/main/privacy");
 const { THUMB_WIDTH, thumbPathFor, storeImage, ThumbnailBackfill } = require("../src/main/images");
 
 const argv = process.argv.slice(2);
@@ -77,91 +76,7 @@ const ok = (name, cond, detail) => {
 };
 const info = (s) => console.log("       " + s);
 
-const settingsCalls = [];
-let reading = ""; // what readImage finds in a picture
-
-/**
- * The app's channels, answered from `db`, with stand-ins for everything that
- * would reach outside this process: no shortcut is taken, nothing is written
- * to the clipboard, and Empty trash only counts.
- */
-function registerIpc(db, workspaceId, storageDir) {
-  const view = Object.create(db);
-  view.listWorkspaces = () => {
-    const all = db.listWorkspaces();
-    return all.filter((w) => w.id === workspaceId).concat(all.filter((w) => w.id !== workspaceId));
-  };
-  view.emptyTrash = (o) => db.getTrashSummary(o);
-
-  // The Settings window. The shortcuts are the app's own (shortcut.js) but for
-  // registering them: this harness must not take one from the desktop.
-  const chosen = {};
-  const shortcut = (key, defaults, does) => new Shortcut({
-    globalShortcut: { register: () => true, unregister() {} },
-    settings: { get: (k) => chosen[k], set: (k, v) => { chosen[k] = v; } }, key, defaults, does, run() {},
-  });
-  const shortcuts = {
-    open: shortcut("hotkey", hotkeys.DEFAULT_HOTKEYS, "opens ClipCanvas"),
-    quick: shortcut("quickHotkey", hotkeys.QUICK_HOTKEYS, "opens quick paste"),
-  };
-  shortcuts.open.others = [shortcuts.quick];
-  shortcuts.quick.others = [shortcuts.open];
-  for (const s of Object.values(shortcuts)) s.start();
-  let autoStart = true;
-  let paused = false;
-  let skipSecrets = true;
-  let neverFrom = ["KeePass.exe"];
-  const settingsState = () => ({
-    shortcuts: { open: shortcuts.open.state(), quick: shortcuts.quick.state() }, autoStart, dev: false,
-    capture: { paused, error: false, skipped: null },
-    skipSecrets, neverFrom, recentPrograms: ["chrome.exe", "keepass.exe"], knowsPrograms: true, forgetMinutes: 10,
-    encryption: { on: true, possible: true, keySaved: false },
-    storageDir, logFile: path.join(os.tmpdir(), "clipcanvas.log"),
-    stats: { clips: 1200, dbBytes: 5.2e6, imageBytes: 1.24e8, images: 90 },
-    version: "0.0.0-verify", versions: process.versions,
-  });
-
-  const table = ipcHandlers({
-    db: view,
-    workspaceId: () => workspaceId,
-    setWorkspace() {},
-    copyBack() {},
-    // Windows' recognition itself: verify-ocr.js.
-    readImage: async (id) => {
-      settingsCalls.push("read " + id);
-      await new Promise((r) => setTimeout(r, 250));
-      if (reading instanceof Error) throw reading;
-      return db.updateClip(id, { image_text: reading });
-    },
-    copyImageText: (id) => { settingsCalls.push("copy text " + id); },
-    clipsDeleted() {},
-    settingsState,
-    setHotkey: (which, acc) => {
-      settingsCalls.push(acc);
-      return { ...shortcuts[which].set(acc), state: settingsState() };
-    },
-    resetHotkey: (which) => {
-      settingsCalls.push("reset");
-      return { ...shortcuts[which].reset(), state: settingsState() };
-    },
-    suspendHotkeys: (on) => { settingsCalls.push(on ? "suspend" : "resume"); },
-    setAutoStart: (on) => { autoStart = !!on; },
-    setSkipSecrets: (on) => { skipSecrets = on; },
-    setNeverFrom: (names) => { neverFrom = programList(names); },
-    chooseNeverFrom: () => { neverFrom = programList([...neverFrom, "C:\\Tools\\Vault.exe"]); },
-    // Not db.forgetSince: beside a copied database are the real picture files.
-    forgetRecent: () => { settingsCalls.push("forget"); },
-    captureState: () => ({ paused, error: false, skipped: null }),
-    setPaused: (p) => { paused = !!p; },
-    openLog() {},
-    openHomepage() {},
-    openSettings() {},
-    openRecovery: () => { settingsCalls.push("recovery"); },
-    openStorage() {},
-    hideWindow() {},
-  });
-  registerHandlers(ipcMain, table, (channel, err) => console.error(`[verify] IPC "${channel}":`, err.message));
-}
+let host; // stands in for main.js (stand-in.js)
 
 // ── Probes (run inside the real renderer) ────────────────────────────────────
 const WAIT_MOUNT = `(async () => {
@@ -215,10 +130,8 @@ const OVERVIEW = `(async () => {
     canvas: [canvas.width, canvas.height],
     status: document.getElementById("status").textContent,
     hud: document.getElementById("hud").textContent,
-    workspaces: Array.from(document.getElementById("workspace").options).map((o) => o.textContent),
-    workspaceShown: !document.getElementById("workspace").parentElement.hidden,
-    boardShown: !document.getElementById("board").parentElement.hidden,
-    boards: document.getElementById("board").options.length - 1,
+    workspace: document.getElementById("workspace").textContent,
+    capture: document.getElementById("capture").textContent,
     legend: document.querySelectorAll("#legend .chip").length,
     timeline: !!document.querySelector("#timeline canvas.timeline-strip"),
     info: document.getElementById("info-title").textContent,
@@ -486,7 +399,7 @@ app.whenReady().then(async () => {
   const all = db.listWorkspaces();
   const target = all.find((w) => w.clip_count > 0) || all[0];
   console.log(`[verify] workspace "${target.name}" with ${target.clip_count} clips\n`);
-  registerIpc(db, target.id, storageDir);
+  host = standIn({ db, storageDir, saveTo: target.id });
 
   const win = new BrowserWindow({
     width: 1400, height: 860, show: KEEP_OPEN,
@@ -548,10 +461,8 @@ app.whenReady().then(async () => {
     ok("legend lists categories", o.legend > 0, `${o.legend} categories`);
     ok("timeline strip mounted", o.timeline);
     ok("info panel populated", !!o.info.trim(), JSON.stringify(o.info.trim()));
-    ok("workspaces populated", o.workspaces.length > 0, o.workspaces.join(" | "));
-    ok("the workspace and board controls show only when there is a choice",
-       o.workspaceShown === (o.workspaces.length > 1) && o.boardShown === (o.boards > 0),
-       `${o.workspaces.length} workspaces, ${o.boards} boards`);
+    ok("the top bar names the workspace in view, and with a choice where copies go",
+       o.workspace === target.name && o.capture === (all.length > 1 ? `Saving to ${target.name}` : "Capturing"), o.capture);
     ok("the readout says where the zoom is, without draw timings", /[0-9]+%/.test(o.hud) && !/draw|textures/.test(o.hud), o.hud);
     ok("DOM stays small (canvas, not DOM nodes)", o.domNodes < 260, o.domNodes + " nodes");
     ok("the logo shows in the top bar", o.logo > 0, o.logo + " px");
@@ -929,7 +840,7 @@ app.whenReady().then(async () => {
       const stored = () => db.getClipById(image.id).image_text;
       await run(REVEAL(image));
       ok("an image offers to read its text", (await see()).button === "Get text" && !(await see()).box);
-      reading = new Error("Windows could not read this picture.");
+      host.reading = new Error("Windows could not read this picture.");
       await run(`document.getElementById("d-read").click()`);
       await wait(100);
       const busy = await see();
@@ -937,19 +848,19 @@ app.whenReady().then(async () => {
       const failed = await see();
       ok("it shows that it is at work", busy.busy && busy.button === "Reading…", JSON.stringify(busy));
       ok("when that fails it says why, and can be tried again", /could not read/.test(failed.bar) && failed.button === "Get text" && !failed.busy, failed.bar);
-      reading = "";
+      host.reading = "";
       await run(`document.getElementById("d-read").click()`);
       await wait(600);
       ok("a picture without text is said to have none", /no text/.test((await see()).bar) && !(await see()).box);
-      reading = "gate B12\n    boarding 18:40";
+      host.reading = "gate B12\n    boarding 18:40";
       await run(`document.getElementById("d-read").click()`);
       await wait(600);
       const read = await see();
-      ok("the text appears under the picture, as it was laid out, and is kept", read.box && read.text === reading && !read.button && !read.bar && stored() === reading, JSON.stringify(read.text));
+      ok("the text appears under the picture, as it was laid out, and is kept", read.box && read.text === host.reading && !read.button && !read.bar && stored() === host.reading, JSON.stringify(read.text));
       await shot("image-text");
       await run(`document.getElementById("d-copy-text").click()`);
       await wait(200);
-      ok("Copy text copies it", settingsCalls.includes("copy text " + image.id));
+      ok("Copy text copies it", host.calls.includes("copy text " + image.id));
       await run(`(() => { const w = document.getElementById("d-words"); w.focus(); w.setSelectionRange(8, 8); })()`);
       win.webContents.sendInputEvent({ type: "char", keyCode: "!" });
       await wait(150);
@@ -1133,7 +1044,7 @@ app.whenReady().then(async () => {
 
   // ── The Settings window ────────────────────────────────────────────────
   console.log("\n-- settings window --");
-  settingsCalls.length = 0;
+  host.calls.length = 0;
   try {
     const sw = new BrowserWindow({
       width: 580, height: 720, show: KEEP_OPEN,
@@ -1163,8 +1074,8 @@ app.whenReady().then(async () => {
        st.reset.caps === hotkeys.display(hotkeys.DEFAULT_HOTKEY) && !st.reset.resetShown && st.reset.msg.cls.includes("ok"),
        JSON.stringify(st.reset));
     ok("the global shortcut is suspended while recording, and resumed",
-       settingsCalls[0] === "suspend" && settingsCalls.includes("resume") && settingsCalls.includes("Ctrl+Alt+K"),
-       settingsCalls.join(", "));
+       host.calls[0] === "suspend" && host.calls.includes("resume") && host.calls.includes("Ctrl+Alt+K"),
+       host.calls.join(", "));
     ok("quick paste has a shortcut of its own", st.quick.shown === "Win + Alt + C" && st.quick.reset === "Win + Alt + C" &&
        st.quick.saved === "Ctrl + Alt + J / Saved. Ctrl + Alt + J now opens quick paste. / Win + Alt + V", JSON.stringify(st.quick));
     ok("which cannot be the one that opens ClipCanvas", /already opens ClipCanvas/.test(st.quick.refused) && st.quick.kept === "Win + Alt + C", st.quick.refused);
@@ -1173,9 +1084,9 @@ app.whenReady().then(async () => {
        st.never.first === "KeePass" && st.never.offered === ",chrome.exe", JSON.stringify(st.never));
     ok("a program is added from there or by choosing it, and taken off again",
        st.never.added === "chrome,KeePass" && st.never.chosen === "chrome,KeePass,Vault" && st.never.removed === "KeePass,Vault");
-    ok("the Forget button names the time, and asks the app", st.forget === "Forget the last 10 minutes" && settingsCalls.includes("forget"), st.forget);
+    ok("the Forget button names the time, and asks the app", st.forget === "Forget the last 10 minutes" && host.calls.includes("forget"), st.forget);
     ok("says the database is encrypted, that the key is not saved yet, and opens its window",
-       /^Encrypted database .*haven't saved the recovery key.* Recovery key…$/.test(st.encryption) && settingsCalls.includes("recovery"), st.encryption);
+       /^Encrypted database .*haven't saved the recovery key.* Recovery key…$/.test(st.encryption) && host.calls.includes("recovery"), st.encryption);
     if (SHOTS) {
       await sw.webContents.executeJavaScript("for (const m of document.querySelectorAll('[id$=-msg][role=status]')) m.textContent = ''");
       fs.mkdirSync(SHOTS, { recursive: true });

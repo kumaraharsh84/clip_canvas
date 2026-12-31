@@ -69,6 +69,17 @@ h2 {
 .adders { display: flex; flex-wrap: wrap; gap: 8px; }
 .row.stacked .msg { margin: 0; }
 
+/* ── Workspaces ─────────────────────────────────────────────────────────────── */
+#workspaces { list-style: none; margin: 0; padding: 0; }
+#workspaces li { display: flex; align-items: center; gap: 9px; padding: 4px 0; }
+#workspaces input[type="color"] { flex: none; width: 26px; height: 26px; padding: 2px; cursor: pointer; }
+#workspaces input[type="text"] { flex: 1; min-width: 0; background: none; border-color: transparent; }
+#workspaces input[type="text"]:hover, #workspaces input[type="text"]:focus { background: var(--panel-2); border-color: var(--edge); }
+#workspaces .count { color: var(--dim); font: 11px var(--mono); white-space: nowrap; }
+#workspaces button, #workspaces .fixed { flex: none; width: 74px; padding: 4px 0; text-align: center; font-size: 12px; }
+#workspaces .fixed { color: var(--dim); }
+#save-to { max-width: 200px; }
+
 button { padding: 5px 12px; white-space: nowrap; }
 button.link { background: none; border: none; color: var(--accent); padding: 0; }
 button.link:hover { text-decoration: underline; }

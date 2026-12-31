@@ -52,6 +52,26 @@
     </p>
   </section>
 
+  <section aria-labelledby="h-workspaces">
+    <h2 id="h-workspaces">Workspaces</h2>
+    <div class="row stacked">
+      <span class="hint">Keep different things apart: one for each project, say. Each has its own clips and its own Trash.</span>
+      <ul id="workspaces"></ul>
+      <form id="workspace-new" class="adders">
+        <input id="workspace-name" placeholder="New workspace" maxlength="40" autocomplete="off" aria-label="Name of a new workspace">
+        <button>Add</button>
+      </form>
+      <p id="workspace-msg" class="msg error" role="alert"></p>
+    </div>
+    <label class="row" id="save-to-row">
+      <span class="text">
+        <span class="name">Save what I copy in</span>
+        <span class="hint">Looking at another workspace does not change this.</span>
+      </span>
+      <select id="save-to"></select>
+    </label>
+  </section>
+
   <section aria-labelledby="h-privacy">
     <h2 id="h-privacy">Privacy</h2>
     <div class="row">

@@ -18,8 +18,7 @@
 /**
  * @param {object}   host
  * @param {object}   host.db               ClipDatabase
- * @param {function} host.workspaceId      () => id of the active workspace
- * @param {function} host.setWorkspace     (id) => void
+ * @param {object}   host.workspaces       Workspaces (workspaces.js)
  * @param {function} host.copyBack         (id) => put that clip on the clipboard
  * @param {function} host.readImage        async (id) => read that image's text (ocr.js), store it,
  *                                         and answer the clip
@@ -35,6 +34,7 @@
  * @param {function} host.setNeverFrom     (names) => void, the whole list of programs
  * @param {function} host.chooseNeverFrom  () => void, after a file dialog
  * @param {function} host.forgetRecent     () => void, after asking
+ * @param {function} host.welcomed         () => void, the first-launch page is done with
  * @param {function} host.captureState     () => { paused, error, skipped }
  * @param {function} host.setPaused        (paused) => void
  * @param {function} host.openLog          () => void
@@ -46,17 +46,20 @@
  * @returns {Object<string, function>} channel -> handler
  */
 function ipcHandlers(host) {
-  const { db } = host;
-  const scoped = (opts) => ({ ...opts, workspaceId: host.workspaceId() });
+  const { db, workspaces } = host;
+  const scoped = (opts) => ({ ...opts, workspaceId: workspaces.viewing });
 
   return {
-    // workspaces / boards
-    "workspaces:list": () => db.listWorkspaces(),
-    "workspaces:setActive": (id) => host.setWorkspace(id),
-    "boards:list": () => db.listBoards(host.workspaceId()),
+    "workspaces:get": () => workspaces.state(),
+    "workspaces:view": (id) => workspaces.view(id),
+    "workspaces:saveTo": (id) => workspaces.saveTo(id),
+    "workspaces:create": (name) => workspaces.create(name),
+    "workspaces:update": ({ id, patch }) => workspaces.update(id, patch),
+    "workspaces:remove": (id) => workspaces.remove(id),
 
-    // clips, of the active workspace
-    "clips:search": (opts) => db.searchClips(scoped(opts)),
+    // clips, of the workspace in view
+    "clips:search": ({ query, everywhere }) => db.searchClips(everywhere ? { query } : scoped({ query })),
+    "clips:move": ({ ids, workspaceId }) => db.moveClips(ids, workspaceId),
     "clips:update": ({ id, patch }) => db.updateClip(id, patch),
     "clips:delete": (ids) => { db.deleteClips(ids); host.clipsDeleted(); },
     "clips:restore": (ids) => db.restoreClips(ids),
@@ -82,6 +85,7 @@ function ipcHandlers(host) {
     "settings:setSkipSecrets": (on) => { host.setSkipSecrets(on); return host.settingsState(); },
     "settings:setNeverFrom": (names) => { host.setNeverFrom(names); return host.settingsState(); },
     "settings:chooseNeverFrom": async () => { await host.chooseNeverFrom(); return host.settingsState(); },
+    "app:welcomed": () => host.welcomed(),
     "app:openLog": () => host.openLog(),
     "app:openHomepage": () => host.openHomepage(),
     "window:openSettings": () => host.openSettings(),

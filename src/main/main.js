@@ -39,6 +39,7 @@ const { Settings } = require("./settings");
 const log = require("./log");
 const hotkeys = require("./hotkey");
 const { Shortcut } = require("./shortcut");
+const { Workspaces } = require("./workspaces");
 const { QuickPaste } = require("./quickpaste");
 const { loadPaste } = require("./paste");
 const { readText } = require("./ocr");
@@ -63,7 +64,7 @@ let recoveryWin = null;
 let recoveryOffered = false; // its window was opened by itself, once per run
 let shortcuts = null;        // { open, quick }: the global shortcuts (shortcut.js)
 let quick = null;            // the quick paste window (quickpaste.js)
-let activeWorkspaceId = null;
+let workspaces = null;       // which one is shown, and which one copies go to (workspaces.js)
 
 // A custom scheme must be registered as privileged BEFORE app ready. The
 // handler lives in assetProtocol.js so test/verify-app.js tests this exact
@@ -124,8 +125,11 @@ function run(database) {
     applyAutoStart(!!settings.get("autoStart"));
   }
 
-  const ws = db.listWorkspaces();
-  activeWorkspaceId = (ws.find((w) => w.is_default) || ws[0] || {}).id || null;
+  workspaces = new Workspaces({
+    db, settings,
+    ask,
+    onChanged: (state) => { updateTray(); broadcast("workspaces:changed", state); },
+  });
 
   handleAssetProtocol(protocol, storageDir);
   registerIpc();
@@ -133,7 +137,7 @@ function run(database) {
 
   quick = new QuickPaste({
     electron: { BrowserWindow, screen, Notification }, webPreferences: WEB_PREFERENCES,
-    db, paste: loadPaste(), copyBack,
+    db, workspaces, paste: loadPaste(), copyBack,
     onWindow: (w) => logRendererErrors(w.webContents, "quick paste"),
   });
   startShortcuts();
@@ -187,7 +191,7 @@ function createWindow() {
   });
 
   win.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
-  win.once("ready-to-show", () => { if (IS_DEV) showPanel(); });
+  win.once("ready-to-show", () => { if (IS_DEV || needsWelcome()) showPanel(); });
 
   // Close hides. Only an explicit tray Quit actually exits.
   win.on("close", (e) => {
@@ -272,10 +276,12 @@ function createTray() {
 function updateTray() {
   if (!tray) return;
   const paused = !!settings.get("capturePaused");
+  const { list, savingTo } = workspaces.state();
   // A shortcut is shown beside its item, not registered by the menu.
   const shown = (s) => (s.active ? { accelerator: s.active, registerAccelerator: false } : {});
   tray.setToolTip(captureError ? "ClipCanvas — cannot save what you copy (see the log)"
-    : paused ? "ClipCanvas — capture paused" : "ClipCanvas");
+    : paused ? "ClipCanvas — capture paused"
+      : list.length > 1 ? `ClipCanvas — saving to ${list.find((w) => w.id === savingTo).name}` : "ClipCanvas");
   tray.setContextMenu(Menu.buildFromTemplate([
     ...(captureError
       ? [{ label: "Capture is failing — open the log", click: () => shell.openPath(log.file) },
@@ -286,6 +292,9 @@ function updateTray() {
     { label: "Settings…", click: openSettings },
     { type: "separator" },
     { label: "Pause capture", type: "checkbox", checked: paused, click: (item) => setPaused(item.checked) },
+    ...(list.length > 1 ? [{ label: "Save copies to", submenu: list.map((w) => ({
+      label: w.name.replace(/&/g, "&&"), type: "radio", checked: w.id === savingTo, click: () => workspaces.saveTo(w.id),
+    })) }] : []),
     { label: `Forget the last ${FORGET_MINUTES} minutes…`, click: forgetRecent },
     { label: "Start with Windows", type: "checkbox", checked: !!settings.get("autoStart"),
       click: (item) => setAutoStart(item.checked) },
@@ -337,6 +346,12 @@ function setSkipSecrets(on) {
   broadcast("settings:changed", settingsState());
 }
 
+/** A question in a box of its own, over the window in use if there is one. */
+function ask(options) {
+  const parent = BrowserWindow.getFocusedWindow();
+  return parent ? dialog.showMessageBox(parent, options) : dialog.showMessageBox(options);
+}
+
 /** A copy was left out on purpose: say so, or it would seem to have been lost. */
 function skipped(why) {
   lastSkipped = { at: Date.now(), why };
@@ -354,8 +369,6 @@ async function forgetRecent() {
   const { ids, kept } = db.copiedSince(since);
   const clips = (n) => `${n} ${n === 1 ? "clip" : "clips"}`;
   const keptText = kept ? `${clips(kept)} starred, pinned or named will be kept.` : "";
-  const parent = BrowserWindow.getFocusedWindow();
-  const ask = (o) => (parent ? dialog.showMessageBox(parent, o) : dialog.showMessageBox(o));
 
   if (!ids.length) {
     await ask({ type: "info", title: "ClipCanvas", buttons: ["OK"],
@@ -445,9 +458,16 @@ async function startNewHistory() {
 
 /** With the first look at the canvas, not at sign-in: until the key is saved, once per run. */
 function offerRecovery() {
+  if (needsWelcome()) return; // one thing at a time: after it
   if (recoveryOffered || !vault.recoveryKey || (db.encrypted && settings.get("recoveryKeySaved"))) return;
   recoveryOffered = true;
   openRecovery();
+}
+
+// ── The first launch ─────────────────────────────────────────────────────────
+/** Nothing copied and nothing chosen yet: the window asks what ClipCanvas is to be used for. */
+function needsWelcome() {
+  return !settings.get("welcomed") && workspaces.list.length === 1 && !db.recentClips(1).length;
 }
 
 function registerRecoveryIpc() {
@@ -481,6 +501,7 @@ function settingsState() {
     shortcuts: { open: shortcuts.open.state(), quick: shortcuts.quick.state() },
     autoStart: !!settings.get("autoStart"),
     dev: IS_DEV,
+    welcome: needsWelcome(),
     capture: captureState(),
     skipSecrets: settings.get("skipSecrets") !== false,
     neverFrom: neverFrom(),
@@ -573,13 +594,13 @@ function createWatcher() {
 function captureText(text, app) {
   const secret = settings.get("skipSecrets") !== false && secretIn(text);
   if (secret) { skipped(`it contains ${secret}`); return; }
-  const clip = db.addTextCopy({ type: classify(text), content: text, source: app, workspace_id: activeWorkspaceId });
+  const clip = db.addTextCopy({ type: classify(text), content: text, source: app, workspace_id: workspaces.savingTo });
   if (clip) announceClip(clip);
 }
 
 /** The picture, its thumbnail and the clip row: images.js. */
 async function captureImage(img, hash, png, app) {
-  announceClip(await storeImage({ db, storageDir, img, hash, png, source: app, workspaceId: activeWorkspaceId }));
+  announceClip(await storeImage({ db, storageDir, img, hash, png, source: app, workspaceId: workspaces.savingTo }));
 }
 
 /**
@@ -609,8 +630,7 @@ function broadcast(channel, payload) {
 function registerIpc() {
   const table = ipcHandlers({
     db,
-    workspaceId: () => activeWorkspaceId,
-    setWorkspace: (id) => { activeWorkspaceId = id; },
+    workspaces,
     copyBack,
     readImage,
     copyImageText: (id) => ownCopy(() => clipboard.writeText(db.getClipById(id).image_text || "")),
@@ -624,6 +644,7 @@ function registerIpc() {
     setNeverFrom,
     chooseNeverFrom,
     forgetRecent,
+    welcomed: () => { settings.set("welcomed", true); offerRecovery(); },
     captureState,
     setPaused,
     openLog: () => { if (log.file) shell.openPath(log.file); },

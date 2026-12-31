@@ -1,5 +1,5 @@
 // ─── src/renderer/settings.js ────────────────────────────────────────────────
-// The Settings window: the global shortcuts, capture, privacy, start-up,
+// The Settings window: the global shortcuts, capture, workspaces, privacy, start-up,
 // storage, about.
 //
 // Everything is saved as it changes -- there is no Save button to forget.
@@ -30,7 +30,9 @@
   async function init() {
     wire();
     render(await api.settings.get());
+    renderWorkspaces(await api.workspaces.get());
     api.on("settings:changed", render);
+    api.on("workspaces:changed", renderWorkspaces);
     api.on("capture:changed", (capture) => {
       state.capture = capture;
       renderCapture();
@@ -76,6 +78,42 @@
     const c = state.capture;
     $("capture").checked = !c.paused;
     $("capture-error").hidden = !c.error || c.paused;
+  }
+
+  function renderWorkspaces({ list, savingTo }) {
+    $("workspaces").replaceChildren(...list.map((w) => {
+      const color = el("input");
+      color.type = "color";
+      color.value = w.color;
+      color.ariaLabel = `Colour of ${w.name}`;
+      color.addEventListener("change", () => workspaces(api.workspaces.update(w.id, { color: color.value })));
+      const name = el("input");
+      name.type = "text";
+      name.value = w.name;
+      name.maxLength = 40;
+      name.ariaLabel = "Name of the workspace";
+      name.addEventListener("change", () => workspaces(api.workspaces.update(w.id, { name: name.value })));
+      const remove = w.is_default ? el("span", "fixed", "always here") : el("button", "danger", "Delete…");
+      if (!w.is_default) remove.addEventListener("click", () => workspaces(api.workspaces.remove(w.id)));
+      const row = el("li");
+      row.append(color, name, el("span", "count", `${w.clip_count.toLocaleString()} ${w.clip_count === 1 ? "clip" : "clips"}`), remove);
+      return row;
+    }));
+    $("save-to-row").hidden = list.length < 2;
+    $("save-to").replaceChildren(...list.map((w) => new Option(w.name, w.id, false, w.id === savingTo)));
+  }
+
+  /** Draw what a change led to; or say why it was refused, and draw it as it still is. */
+  async function workspaces(change) {
+    $("workspace-msg").textContent = "";
+    try {
+      renderWorkspaces(await change);
+      return true;
+    } catch (err) {
+      $("workspace-msg").textContent = err.message;
+      renderWorkspaces(await api.workspaces.get());
+      return false;
+    }
   }
 
   function renderEncryption() {
@@ -226,6 +264,12 @@
       state.capture = await api.capture.setPaused(!e.target.checked);
       renderCapture();
     });
+    $("workspace-new").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (await workspaces(api.workspaces.create($("workspace-name").value))) $("workspace-name").value = "";
+    });
+    $("save-to").addEventListener("change", (e) => workspaces(api.workspaces.saveTo(Number(e.target.value))));
+
     $("autostart").addEventListener("change", async (e) => {
       render(await api.settings.setAutoStart(e.target.checked));
     });
