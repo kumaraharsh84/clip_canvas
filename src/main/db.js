@@ -30,7 +30,7 @@
 
 const path = require("path");
 const fs = require("fs");
-const Database = require("better-sqlite3");
+const Database = require("better-sqlite3-multiple-ciphers");
 const { categorize, CLASSIFIER_VERSION } = require("./classifyText");
 
 const SCHEMA_VERSION = 10;
