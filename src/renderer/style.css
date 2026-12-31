@@ -262,20 +262,17 @@ button.capture.error::before { background: var(--danger); }
 #welcome p { margin: 0 0 18px; color: var(--dim); line-height: 1.55; }
 #welcome .uses { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
 #welcome .use {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  align-content: start;
-  gap: 5px 9px;
-  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 14px;
   background: var(--panel-2);
   border: 1px solid var(--edge);
   border-radius: 7px;
-  cursor: pointer;
 }
-#welcome .use:has(:checked) { border-color: var(--accent); }
-#welcome .use span, #welcome .use [type="text"] { grid-column: 2; min-width: 0; }
-#welcome .use span { color: var(--dim); font-size: 12px; line-height: 1.4; }
-#welcome .use [type="checkbox"] { margin: 2px 0 0; accent-color: var(--accent); }
+#welcome .use span { color: var(--dim); font-size: 12px; line-height: 1.45; }
+#welcome #welcome-error { color: var(--danger); }
+#welcome-error:empty { display: none; }
 #welcome button { padding: 7px 26px; border-color: var(--accent); color: var(--accent); }
 
 /* ── Timeline strip ────────────────────────────────────────────────────────── */

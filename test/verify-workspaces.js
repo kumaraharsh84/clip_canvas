@@ -119,15 +119,25 @@ async function windows() {
   host.welcome = true;
   let main = await open("index.html", { width: 1300, height: 820 });
   const welcomed = () => main.run(`document.getElementById("welcome").open`);
-  ok("it asks what ClipCanvas will be used for, and names the shortcuts", await welcomed() &&
+  ok("it offers Personal, asks what a second workspace is for, and names the shortcuts", await welcomed() &&
+     /Personal[\s\S]*What is your second workspace for\?/.test(await main.run(`document.getElementById("welcome").innerText`)) &&
      /Win \+ Alt \+ V .* Win \+ Alt \+ C/.test(await main.run(`document.getElementById("welcome-keys").textContent`)));
+  ok("ready to type its name", (await main.run("document.activeElement.id")) === "welcome-name");
   await main.shot("welcome");
-  await main.click('#welcome [value="Work"]');
-  await main.type("#welcome-name", "Garden");
-  ok("a name typed ticks its project", await main.run(`document.getElementById("welcome-project").checked`));
-  await main.click("#welcome button", 700);
   const names = () => db.listWorkspaces().map((w) => w.name).join(", ");
-  ok("a workspace is made for each use chosen", names() === "Personal, Garden, Work" && !(await welcomed()) && host.calls.includes("welcomed"), names());
+  await main.type("#welcome-name", "personal");
+  await main.click("#welcome button");
+  ok("a name already there is refused, and may be changed", await welcomed() && /already a workspace/.test(await main.run(`document.getElementById("welcome-error").textContent`)) && names() === "Personal");
+  await main.type("#welcome-name", "Garden");
+  await main.click("#welcome button", 700);
+  ok("that workspace is made, under the name given", names() === "Personal, Garden" && !(await welcomed()) && host.calls.includes("welcomed"), names());
+  ok("and copies still go to Personal", host.workspaces.savingTo === home && host.workspaces.viewing === home);
+  for (const w of db.listWorkspaces()) if (!w.is_default) db.deleteWorkspace(w.id);
+  main.w.destroy();
+  host.calls.length = 0;
+  main = await open("index.html", { width: 1300, height: 820 });
+  await main.click("#welcome button", 500);
+  ok("left empty, Personal is the only one", names() === "Personal" && !(await welcomed()) && host.calls.includes("welcomed"), names());
   main.w.destroy();
   host.calls.length = 0;
   main = await open("index.html", { width: 1300, height: 820 });
@@ -135,7 +145,6 @@ async function windows() {
   ok("Esc is an answer, too", !(await welcomed()) && host.calls.includes("welcomed"));
   main.w.destroy();
   host.welcome = false;
-  for (const w of db.listWorkspaces()) if (!w.is_default) db.deleteWorkspace(w.id);
 
   console.log("\n-- one workspace --");
   const clips = ["alpha one", "alpha two", "alpha three"].map((content) => db.addClip({ type: "text", content, workspace_id: home }).id);

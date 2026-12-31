@@ -35,7 +35,7 @@ All notable changes to ClipCanvas. The format follows
 - Workspaces can be added, renamed, recoloured and deleted, and clips moved
   between them. The top bar says which one copies are saved to, which is
   remembered and is not changed by looking at another. Search can look in all.
-- The first launch asks what ClipCanvas will be used for.
+- The first launch asks for the name of a second workspace, beside Personal.
 - An installed ClipCanvas looks for a new version once a day and installs it
   when its button is clicked. Settings can turn this off.
 - *Forget the last 10 minutes*, in the tray menu and in Settings, deletes what

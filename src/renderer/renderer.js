@@ -106,22 +106,23 @@
     await tc.setSource(makeSource(), { view: "today" });
   }
 
-  /** The first launch: a workspace for each use its owner names, then get out of the way. */
+  /** The first launch: Personal is there, and its owner says what a second workspace is for. */
   function showWelcome({ shortcuts }) {
-    const project = $("welcome-project"), name = $("welcome-name");
     const keys = (acc) => acc.split("+").map((k) => (k === "Super" ? "Win" : k)).join(" + ");
     const { open, quick } = shortcuts;
     $("welcome-keys").textContent = [
       open.hotkey && `${keys(open.hotkey)} opens this window from any app.`,
       quick.hotkey && `${keys(quick.hotkey)} pastes something you copied before.`,
     ].filter(Boolean).join(" ");
-    name.addEventListener("input", () => { project.checked = !!name.value.trim(); });
     el.welcome.querySelector("form").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const uses = [...el.welcome.querySelectorAll(".use input[value]:checked")].map((i) => i.value);
-      if (project.checked && name.value.trim()) uses.push(name.value);
-      for (const use of uses) await api.workspaces.create(use).catch(() => {}); // the same name twice
-      el.welcome.close();
+      const name = $("welcome-name").value.trim();
+      try {
+        if (name) await api.workspaces.create(name);
+        el.welcome.close();
+      } catch (err) {
+        $("welcome-error").textContent = err.message;
+      }
     });
     // Esc closes it too: whatever was answered, it is not asked again.
     el.welcome.addEventListener("close", () => api.app.welcomed(), { once: true });

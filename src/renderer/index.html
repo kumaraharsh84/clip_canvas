@@ -108,17 +108,18 @@
 
 <dialog id="welcome" aria-labelledby="welcome-title">
   <form>
-    <h1 id="welcome-title">What will you use ClipCanvas for?</h1>
+    <h1 id="welcome-title">Welcome to ClipCanvas</h1>
     <p>Everything you copy is saved on this computer, on a calendar you can zoom into.
-      Workspaces keep different things apart, and you can change them at any time.</p>
+      Workspaces keep different things apart.</p>
     <div class="uses">
-      <label class="use"><input type="checkbox" checked disabled><b>Everyday copying</b><span>Personal, always there. Copies go here until you choose another.</span></label>
-      <label class="use"><input type="checkbox" value="Work"><b>Work</b><span>A workspace of its own for the job.</span></label>
-      <label class="use"><input type="checkbox" value="Study"><b>Study</b><span>Notes, sources and links.</span></label>
-      <label class="use"><input type="checkbox" id="welcome-project"><b>A project</b><input id="welcome-name" type="text" placeholder="Its name" maxlength="40" autocomplete="off" aria-label="Name of the project"></label>
+      <div class="use"><b>Personal</b><span>Yours from the start. What you copy goes here until you choose another.</span></div>
+      <label class="use"><b>What is your second workspace for?</b>
+        <input id="welcome-name" type="text" placeholder="Work, a client, a project…" maxlength="40" autocomplete="off">
+        <span>You name it. Leave it empty if one is enough; you can add more at any time.</span></label>
     </div>
+    <p id="welcome-error" role="alert"></p>
     <p id="welcome-keys"></p>
-    <button class="primary">Start</button>
+    <button>Start</button>
   </form>
 </dialog>
 

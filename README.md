@@ -64,8 +64,9 @@ Or install it like any Windows app: `npm run build` writes
 Windows SmartScreen warns the first time it runs: choose *More info*, then
 *Run anyway*. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
-The first time, ClipCanvas asks what you will use it for and makes a workspace
-for each. Closing the window hides it; press `Win+Alt+V`, or click the tray icon,
+The first time, ClipCanvas starts you off with a workspace named Personal and asks
+whether you want a second one, for work or a project, say; you name it. Closing the
+window hides it; press `Win+Alt+V`, or click the tray icon,
 to open or hide it, and quit from the tray menu. It starts with Windows from
 then on, in the tray. The shortcuts, capture and start-up are all in
 **Settings** (the top bar, `Ctrl+,`, or the tray menu).

@@ -483,7 +483,7 @@ function offerRecovery() {
 }
 
 // ── The first launch ─────────────────────────────────────────────────────────
-/** Nothing copied and nothing chosen yet: the window asks what ClipCanvas is to be used for. */
+/** Nothing copied and nothing chosen yet: the window asks about a second workspace. */
 function needsWelcome() {
   return !settings.get("welcomed") && workspaces.list.length === 1 && !db.recentClips(1).length;
 }
