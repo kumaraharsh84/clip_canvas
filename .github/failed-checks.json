@@ -1,0 +1,9 @@
+{
+  "problemMatcher": [
+    {
+      "owner": "failed-checks",
+      "severity": "error",
+      "pattern": [{ "regexp": "^ FAIL  (.+)$", "message": 1 }]
+    }
+  ]
+}
