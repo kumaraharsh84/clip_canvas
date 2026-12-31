@@ -570,6 +570,7 @@
       if (e.key === "Escape") {
         if (!el.results.hidden) { closeResults(); return; }
         if (marks.length || !el.details.hidden) {
+          el.dTitle.blur(); // saves a name being typed
           deselect();
           return;
         }

@@ -71,7 +71,7 @@ All notable changes to ClipCanvas. The format follows
 - Showing *All* clips finds a day's clips directly, not by reading the whole
   history.
 - A title is saved on the clip it was typed for, even when another is selected
-  at that moment.
+  at that moment, and when Esc is pressed right after typing it.
 - Opening a search result with Enter leaves the search box, so the keys act on
   the clip.
 - Uninstalling ClipCanvas removes its Start with Windows entry. An update

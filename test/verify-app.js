@@ -845,6 +845,22 @@ app.whenReady().then(async () => {
       ok("and keeping them keeps the selection", same((await seen()).marks, [a, named, starred]));
       await press("Escape");
 
+      // A name counts only once it is saved.
+      const typeName = async (id, name) => {
+        await click(p.cards[id]);
+        await run(`document.getElementById("d-title").focus()`);
+        for (const keyCode of name) win.webContents.sendInputEvent({ type: "char", keyCode });
+        await wait(200);
+      };
+      await typeName(a, "bank");
+      await press("Escape");
+      ok("a name typed and left with Esc is saved", db.getClipById(a).title === "bank", String(db.getClipById(a).title));
+      await typeName(b, "train");
+      await click(p.cards[a]); // to the left of the details, which cover the later cards
+      const left = await seen();
+      ok("and one left by clicking another clip", left.open === "c" + a && db.getClipById(b).title === "train" && db.getClipById(a).title === "bank", String(db.getClipById(b).title));
+      await press("Escape");
+
       // In Trash, the same selection is restored.
       const show = (filter) => run(`(async () => { const s = document.getElementById("filter"); s.value = "${filter}"; s.dispatchEvent(new Event("change")); s.blur();
         await new Promise((r) => setTimeout(r, 400)); await window.__tc.whenIdle(); })()`);
