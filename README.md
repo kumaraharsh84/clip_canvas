@@ -30,6 +30,12 @@ folders; you zoom in.
 - **Colour says what it is.** Prose, short snippets, links and images each have
   a colour, and so does code in each language: JavaScript, Python, SQL, HTML,
   CSS, JSON / config and shell.
+- **Paste it again, anywhere.** `Win+Alt+C` opens a small window over the
+  program you are in: the newest clips, or type to find one, and Enter pastes it
+  there.
+- **Text out of pictures.** One click reads the text in a screenshot, with
+  Windows' own recognition, so you can copy it and find the picture by it.
+- **Workspaces** keep different things apart, one for each project, say.
 - **Local.** One encrypted SQLite file and a folder of images on your own
   machine. Nothing is uploaded.
 
@@ -54,23 +60,29 @@ npm start       # the first run downloads Electron itself, about 130 MB
 ```
 
 Or install it like any Windows app: `npm run build` writes
-`dist/ClipCanvas Setup <version>.exe`. The installer is not code-signed, so
+`dist/ClipCanvas-Setup-<version>.exe`. The installer is not code-signed, so
 Windows SmartScreen warns the first time it runs: choose *More info*, then
 *Run anyway*. What changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 
-ClipCanvas starts in the system tray. Press `Win+Alt+V`, or click the tray
-icon, to open or hide the window. Closing the window hides it; quit from the
-tray menu. It starts with Windows from then on. The shortcut, capture and
-start-up are all in **Settings** (the top bar, `Ctrl+,`, or the tray menu).
+The first time, ClipCanvas asks what you will use it for and makes a workspace
+for each. Closing the window hides it; press `Win+Alt+V`, or click the tray icon,
+to open or hide it, and quit from the tray menu. It starts with Windows from
+then on, in the tray. The shortcuts, capture and start-up are all in
+**Settings** (the top bar, `Ctrl+,`, or the tray menu).
 
 If another program already owns `Win+Alt+V`, ClipCanvas falls back to
-`Ctrl+Alt+V`, then `Ctrl+Alt+Shift+V`, and Settings says which one it is using.
+`Ctrl+Alt+V`, then `Ctrl+Alt+Shift+V`; for `Win+Alt+C`, the same with C.
+Settings says which ones it is using.
 
 To build the Windows installer:
 
 ```bash
-npm run build   # dist/ClipCanvas Setup <version>.exe
+npm run build   # dist/ClipCanvas-Setup-<version>.exe
 ```
+
+To publish a version that installed ones offer as an update, raise `version` in
+`package.json`, build, and attach three files from `dist/` to a GitHub Release
+tagged `v<version>`: the installer, its `.blockmap`, and `latest.yml`.
 
 ## Using it
 
@@ -83,7 +95,8 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 | Ctrl+click | add a clip to the selection, or take it out |
 | Ctrl+A | select the clips on screen |
 | Delete | move what is selected to Trash; asks first if you starred, pinned or named it |
-| Ctrl+Z | bring back the last delete, then the one before it |
+| Ctrl+Z | take back the last delete or move, then the one before it |
+| Win+Alt+C | quick paste, from any program: type to find a clip, Enter pastes it |
 | double-click | fly into the box under the cursor |
 | right-click / Backspace | fly back out one level |
 | F / Home | fit everything |
@@ -95,23 +108,38 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 
 - **Opens on today.** The current day is outlined in green. Scroll out for the
   month, the year, and every year you have.
-- **Top bar** — show Active, Starred, Pinned, Archived, Trash or All clips,
-  and choose the workspace and board once there is more than one. *Capturing* shows whether copies are
-  being saved; click it to pause. *Today* and *Fit* move the camera. New clips
-  are saved to the active workspace; one named Personal is created on first
-  run.
+- **Top bar** — the workspace you are looking at; which clips to show: Active,
+  Starred, Pinned, Archived, Trash or All. *Capturing* shows whether copies are
+  being saved, and with several workspaces where: *Saving to Personal*. Click it
+  to pause. *Today* and *Fit* move the camera.
+- **Workspaces** — the menu under the workspace's name opens another one, adds
+  one, and with *Save here* sends what you copy there from then on. Looking at
+  another workspace does not change where copies go. *Move…* in the details, or
+  for a selection, moves clips to another one; Settings renames, recolours and
+  deletes them. Each has its own Trash. Search looks in the one you are in, or in
+  all of them.
+- **Quick paste** — the clip it pastes is on the clipboard, too, and stays there.
+  A program that runs as administrator does not accept keys from others; there,
+  press Ctrl+V yourself.
 - **Details** — the full text or image, an editable title, and Copy back,
   Star, Pin, Archive and Delete. Delete moves a clip to Trash, and asks first
   if you starred, pinned or named it; in Trash,
   Restore brings it back and *Empty trash* deletes everything there for good,
   after telling you how many clips and how much space.
+- **Get text** — for an image, in its details. The text appears under the
+  picture, to copy or correct, and search finds the picture by it. It is read in
+  the languages Windows has text recognition for; a similar-looking letter or a
+  lone bracket can be wrong.
 - **Many clips at once** — a box or Ctrl+A leaves out starred, pinned and
   named clips, so sweeping up a day cannot delete one unnoticed; Ctrl+click
   still selects them. In Trash, the same selection is restored together.
-- **Settings** — change the shortcut (click the keys, press a new
-  combination), pause capture, choose what is never saved, forget the last
-  10 minutes (also in the tray menu), Start with Windows, see how much is stored,
-  and open the storage folder or the log. Changes save as you make them.
+- **Settings** — change the shortcuts (click the keys, press a new
+  combination), pause capture, manage workspaces, choose what is never saved,
+  forget the last 10 minutes (also in the tray menu), Start with Windows, look for
+  a new version, see how much is stored, and open the storage folder or the log.
+  Changes save as you make them.
+- **Updates** — an installed ClipCanvas offers a newer version in the top bar, the
+  tray menu and Settings, and installs it when you click, not before.
 - **Timeline strip** — the days on screen are lit; click a day to fly to it.
 - **Info panel** — where you are, what is under the cursor, and how many clips
   of each kind are in view.
@@ -139,6 +167,13 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
   history grows.
   Images reach the window through a `clip-asset://` protocol that resolves
   nothing outside the storage folder.
+- **Quick paste.** The window that was in front is noted before the small one
+  opens. The chosen clip is put on the clipboard, that window is brought back,
+  and Ctrl+V is pressed for you (`SendInput`).
+- **Text in a picture.** Windows' own recognition (`Windows.Media.Ocr`), offline,
+  called through Windows PowerShell when you ask for it. Its words are laid out
+  again from their places in the picture, which keeps the indentation of code and
+  reads tables across.
 - **Encryption.** A random key is made on the first run and kept in
   `clipcanvas.key`, protected by Windows for your account (DPAPI). The recovery
   key is that same key in a form to write down. A database from before
@@ -166,10 +201,13 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 | `npm start` | run the app |
 | `npm run dev` | run it with DevTools, and show the window at launch |
 | `npm run build` | build the Windows installer into `dist/` |
-| `npm test` | classification, calendar, layout, clipboard watcher, image-protocol, shortcut, privacy and IPC checks, on plain Node |
+| `npm test` | classification, calendar, layout, clipboard watcher, image-protocol, shortcut, privacy, update and IPC checks, on plain Node |
 | `npm run lint` | ESLint (correctness rules only) |
 | `npm run test:db` | database migration, per-day queries and encryption (under Electron) |
 | `npm run verify:app` | check the real app end to end, against a copy of your database, or synthetic clips when there is none |
+| `npm run verify:quick` | quick paste, from its shortcut to the keys it presses (into a stand-in) |
+| `npm run verify:workspaces` | workspaces and the first launch, in the database, the window and Settings |
+| `npm run verify:ocr` | reading the text in pictures, with Windows' own recognition |
 | `npm run bundle` | rebuild the canvas bundle after editing `src/renderer/canvas/` |
 | `npm run demo` | serve the demo at <http://localhost:8790> |
 | `npm run screenshots` | retake the screenshots in `docs/` from the demo |
@@ -189,26 +227,31 @@ src/
   main/
     main.js            windows, tray, global shortcut, start with Windows
     ipc.js             every channel the windows may call, and what answers it
-    hotkey.js          the shortcut's defaults and rules
+    hotkey.js          the shortcuts' defaults and rules; shortcut.js registers them
     clipwatch.js       clipboard watcher: change detection, private copies skipped
     copysource.js      which program a copy came from
+    quickpaste.js      the quick paste window, and paste.js: pressing Ctrl+V elsewhere
+    ocr.js             the text in a picture (ocr.ps1 asks Windows for it)
+    workspaces.js      which workspace is in view, and which one copies go to
+    updates.js         looking for a new version, and installing it on a click
     privacy.js         what is not saved: listed programs, keys and tokens
     images.js          how an image is stored: picture, thumbnail, one file per picture
     log.js             the log file
-    settings.js        small settings file (shortcut, pause, privacy, start with Windows)
+    settings.js        small settings file (shortcuts, pause, privacy, start with Windows)
     db.js              SQLite data layer
     vault.js           opens the database with its key, and encrypts an older one
     dbkey.js           the key: made, kept by Windows, written down as the recovery key
     preload.js         the bridge to the windows: one function per channel
-    preload-recovery.js  the bridge of the recovery key window
+    preload-recovery.js, preload-quick.js  the bridges of the two small windows
     assetProtocol.js   clip-asset:// -- serves stored images
     classifyText.js    the type a captured clip is stored as
   renderer/
     index.html         UI shell
-    theme.css          colours and controls shared by both windows
+    theme.css          colours and controls shared by the windows
     style.css
     renderer.js        top bar, info panel, details, search
     settings.html      the Settings window (+ settings.css, settings.js)
+    quick.html         the quick paste window (+ quick.css, quick.js)
     recovery.html      the recovery key window (+ recovery.css, recovery.js)
     canvas/            the Time Canvas engine -- see its README
     timecanvas.bundle.js   built from canvas/
@@ -235,17 +278,21 @@ The tray menu opens the storage folder and the log.
 
 - `created_at` is Unix **seconds**. Each clip also stores `year`, `month`,
   `day` and `hour`, which the time queries group by.
-- Tables: `workspaces`, `boards`, `clips`, and `clips_fts`, an external-content
+- Tables: `workspaces`, `clips`, and `clips_fts`, an external-content
   FTS5 index maintained by triggers.
 - Migrations are additive — `CREATE TABLE IF NOT EXISTS` and guarded
   `ALTER TABLE … ADD COLUMN` — so an existing install upgrades in place.
 
 ## Privacy
 
-- **Nothing leaves this computer.** The history is the database and the image
-  folders listed above. ClipCanvas has no account, no sync, no telemetry and
-  no update check, and its windows are not allowed to load anything from the
-  network.
+- **Your clips never leave this computer.** The history is the database and the
+  image folders listed above. ClipCanvas has no account, no sync and no
+  telemetry, its windows are not allowed to load anything from the network, and
+  the text in pictures is read offline.
+- **One thing asks the internet:** an installed ClipCanvas asks GitHub once a day
+  whether there is a newer version. GitHub sees that request like a visit to the
+  project's page: an internet address, the time and which updater is asking.
+  Nothing about you or your clips is sent. Settings switches it off.
 - **Everything you copy is kept until you delete it**: text, links and images.
   Delete moves a clip to Trash, and *Empty trash* removes it and its files for
   good. *Forget the last 10 minutes* does the same at once for what you just
@@ -335,7 +382,7 @@ menu.
 
 ### The window does not appear
 
-ClipCanvas starts as a tray utility. Press `Win+Alt+V` (or the shortcut shown
+Started with Windows, ClipCanvas waits in the tray. Press `Win+Alt+V` (or the shortcut shown
 in Settings), or open it from the ClipCanvas icon in the Windows system tray.
 
 ### The shortcut does nothing, or another app stopped reacting to it
