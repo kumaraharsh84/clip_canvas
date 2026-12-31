@@ -65,6 +65,11 @@
     if (clip.title) text.append(el("span", "title", clip.title));
     text.append(el("span", "body", clip.text));
     r.append(text);
+    if (clip.workspace) {
+      const from = el("span", "from", clip.workspace.name);
+      from.style.color = clip.workspace.color;
+      r.append(from);
+    }
     if (clip.is_starred || clip.is_pinned) r.append(el("span", "mark", clip.is_starred ? "★" : "pinned"));
     r.append(el("span", "when", when(clip.created_at)));
     r.addEventListener("click", () => pick(i));

@@ -57,6 +57,9 @@ app.whenReady().then(async () => {
   for (let i = 0; i < 80; i++) add(`filler number ${i}`, 90000 + i);
   const wifi = add("correct horse\n\n  battery staple", 5000, { title: "office wifi" });
   const address = add("221B Baker Street, London", 3000, { is_starred: 1 });
+  const study = db.createWorkspace("Study");
+  const elsewhere = add("a note from the lecture", 3500);
+  db.moveClips([elsewhere], study);
   const secondLast = add("the one before", 60);
   const trashed = add("filler thrown away", 1);
   db.deleteClips([trashed]);
@@ -79,6 +82,7 @@ app.whenReady().then(async () => {
       focus: (w) => { calls.push("focus " + w); },
       into: async (w) => { calls.push("paste into " + w); return pastes; },
     },
+    workspaces: { state: () => ({ list: db.listWorkspaces(), savingTo: ws }) },
     copyBack: async (id) => { if (broken) throw new Error("image asset missing"); calls.push("copy " + id); },
     onWindow: (w) => w.webContents.on("console-message", (e) => {
       if (e.level === "warning" || e.level === "error") errors.push(e.message);
@@ -89,6 +93,7 @@ app.whenReady().then(async () => {
   const run = (js) => quick.win.webContents.executeJavaScript(js, true);
   const see = () => run(`({
     rows: [...document.querySelectorAll(".clip")].map((r) => r.querySelector(".text").textContent),
+    from: [...document.querySelectorAll(".clip")].filter((r) => r.querySelector(".from")).map((r) => r.querySelector(".text").textContent + " / " + r.querySelector(".from").textContent),
     active: [...document.querySelectorAll(".clip")].findIndex((r) => r.classList.contains("active")),
     query: document.getElementById("query").value, note: document.getElementById("note").textContent,
     typing: document.activeElement.id === "query", fits: document.documentElement.scrollHeight <= innerHeight,
@@ -119,6 +124,7 @@ app.whenReady().then(async () => {
        s.rows[0].startsWith("the newest thing") && s.rows[1].startsWith("Image 900x500") && s.rows[2] === "the one before" && s.active === 0,
        s.rows.slice(0, 3).map((r) => r.slice(0, 24)).join(" | "));
     ok("ready to type, all of it in the window", s.typing && s.query === "" && s.fits);
+    ok("a clip of another workspace is there too, and says whose it is", s.from.join() === "a note from the lecture / Study", s.from.join());
     ok("a clip in Trash is not offered", !s.rows.some((r) => /thrown away/.test(r)));
     ok("long texts are cut before they reach the window", Math.max(...s.rows.map((r) => r.length)) <= 200, String(Math.max(...s.rows.map((r) => r.length))));
     ok("a picture shows its thumbnail", await run(`document.querySelector(".clip img").decode().then(() => true, () => false)`));

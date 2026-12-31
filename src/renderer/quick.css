@@ -34,6 +34,7 @@ body { display: flex; flex-direction: column; border: 1px solid #33424f; overflo
 .clip .body { color: #a9bac8; font: 12px var(--mono); }
 .clip img { flex: none; width: 52px; height: 30px; object-fit: cover; border-radius: 3px; background: #0a0d11; }
 .clip .mark { flex: none; color: var(--warn); font-size: 11px; }
+.clip .from { flex: none; max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .clip .when { flex: none; color: var(--dim); font: 11px var(--mono); }
 
 #note { margin: 0; padding: 26px 16px; text-align: center; color: var(--dim); }

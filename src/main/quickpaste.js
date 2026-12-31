@@ -27,10 +27,11 @@ class QuickPaste {
    * @param {object}   o.db
    * @param {object|null} o.paste   paste.loadPaste()
    * @param {function} o.copyBack   async (id) => put that clip on the clipboard
+   * @param {object}   o.workspaces Workspaces (workspaces.js)
    * @param {function} [o.onWindow] (window) => void, when it has been made
    */
-  constructor({ electron, webPreferences, db, paste, copyBack, onWindow = () => {} }) {
-    Object.assign(this, { electron, webPreferences, db, copyBack, onWindow });
+  constructor({ electron, webPreferences, db, workspaces, paste, copyBack, onWindow = () => {} }) {
+    Object.assign(this, { electron, webPreferences, db, workspaces, copyBack, onWindow });
     this.keys = paste;
     this.win = null;
     this.target = null; // the window to paste into
@@ -80,11 +81,16 @@ class QuickPaste {
     this.win.hide();
   }
 
-  /** The newest clips, or those matching `query`: what a row shows of each. */
+  /**
+   * The newest clips of every workspace, or those matching `query`: what a row
+   * shows of each. One from another workspace than copies are saved to says so.
+   */
   list(query) {
     const clips = String(query || "").trim()
       ? this.db.searchClips({ query, limit: LIST_MAX })
       : this.db.recentClips(LIST_MAX);
+    const { list, savingTo } = this.workspaces.state();
+    const others = new Map(list.filter((w) => w.id !== savingTo).map((w) => [w.id, { name: w.name, color: w.color }]));
     return clips.map((c) => ({
       id: c.id,
       type: c.type,
@@ -94,6 +100,7 @@ class QuickPaste {
       created_at: c.created_at,
       is_starred: c.is_starred,
       is_pinned: c.is_pinned,
+      workspace: others.get(c.workspace_id) || null,
     }));
   }
 
