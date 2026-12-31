@@ -70,13 +70,17 @@ jobs:
         run: npm run test:db
 
       - name: The app, end to end
+        if: ${{ !cancelled() }}
         run: npm run verify:app -- --synthetic
 
       - name: Quick paste
+        if: ${{ !cancelled() }}
         run: npm run verify:quick
 
       - name: Workspaces and the first launch
+        if: ${{ !cancelled() }}
         run: npm run verify:workspaces
 
       - name: The text in a picture
+        if: ${{ !cancelled() }}
         run: npm run verify:ocr
