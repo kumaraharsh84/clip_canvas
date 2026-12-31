@@ -41,6 +41,7 @@ const log = require("./log");
 const hotkeys = require("./hotkey");
 const { Shortcut } = require("./shortcut");
 const { Workspaces } = require("./workspaces");
+const { Updates } = require("./updates");
 const { QuickPaste } = require("./quickpaste");
 const { loadPaste } = require("./paste");
 const { readText } = require("./ocr");
@@ -64,6 +65,7 @@ let lastSkipped = null;   // { at, why }: the newest copy left out on purpose
 let settingsWin = null;
 let recoveryWin = null;
 let recoveryOffered = false; // its window was opened by itself, once per run
+let updates = null;          // new versions (updates.js)
 let shortcuts = null;        // { open, quick }: the global shortcuts (shortcut.js)
 let quick = null;            // the quick paste window (quickpaste.js)
 let workspaces = null;       // which one is shown, and which one copies go to (workspaces.js)
@@ -133,6 +135,14 @@ function run(database) {
     onChanged: (state) => { updateTray(); broadcast("workspaces:changed", state); },
   });
 
+  updates = new Updates({
+    updater: () => (app.isPackaged ? require("electron-updater").autoUpdater : null),
+    settings,
+    onChanged: (state) => { updateTray(); broadcast("updates:changed", state); },
+    quitting: (yes) => { app.isQuitting = yes; },
+  });
+  updates.start();
+
   handleAssetProtocol(protocol, storageDir);
   registerIpc();
   createWindow();
@@ -163,6 +173,7 @@ app.on("will-quit", () => {
   globalShortcut.unregisterAll();
   if (watcher) watcher.stop();
   if (thumbs) thumbs.stop();
+  if (updates) updates.stop();
   if (db) db.close();
 });
 
@@ -288,6 +299,9 @@ function updateTray() {
     ...(captureError
       ? [{ label: "Capture is failing — open the log", click: () => shell.openPath(log.file) },
          { type: "separator" }]
+      : []),
+    ...(updates.status === "available"
+      ? [{ label: `Update to ${updates.version} and restart`, click: () => updates.install() }, { type: "separator" }]
       : []),
     { label: "Open ClipCanvas", click: showPanel, ...shown(shortcuts.open) },
     { label: "Quick paste", click: () => quick.toggle(), ...shown(shortcuts.quick) },
@@ -633,6 +647,7 @@ function registerIpc() {
   const table = ipcHandlers({
     db,
     workspaces,
+    updates,
     copyBack,
     readImage,
     copyImageText: (id) => ownCopy(() => clipboard.writeText(db.getClipById(id).image_text || "")),

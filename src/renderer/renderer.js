@@ -31,7 +31,7 @@
     workspaces: $("workspaces"), workspaceList: $("workspace-list"), workspaceNew: $("workspace-new"),
     workspaceName: $("workspace-name"), workspaceError: $("workspace-error"), move: $("move"), dMove: $("d-move"),
     search: $("search"), today: $("today"), fit: $("fit"), reload: $("reload"),
-    capture: $("capture"), emptyTrash: $("empty-trash"), settings: $("settings"),
+    capture: $("capture"), emptyTrash: $("empty-trash"), update: $("update"), settings: $("settings"),
     status: $("status"),
     stage: $("time-container"), hud: $("hud"), details: $("details"),
     results: $("results"), empty: $("empty"), legend: $("legend"), bar: $("bar"), timeline: $("timeline"),
@@ -95,6 +95,7 @@
     wireEvents();
     await Promise.all([
       api.workspaces.get().then(setWorkspaces).then(api.capture.state).then(setCaptureUi),
+      api.updates.get().then(setUpdateUi),
       api.settings.get().then((s) => {
         dev = s.dev;
         if (s.welcome) showWelcome(s);
@@ -285,6 +286,17 @@
       skippedAt = s.skipped.at;
       showNotice();
     }
+  }
+
+  /** A new version: a button in the top bar while there is one, and how far its download is. */
+  function setUpdateUi({ status, version, percent, error }) {
+    const text = {
+      available: `Update to ${version}`, downloading: `Downloading ${percent}%`, installing: "Restarting…",
+    }[status];
+    if (status === "failed" && !el.update.hidden) showBar(error, [], 8000);
+    el.update.hidden = !text;
+    el.update.textContent = text || "";
+    el.update.disabled = status !== "available";
   }
 
   /** The window is mostly hidden while things are copied: wait until it is seen. */
@@ -657,6 +669,8 @@
       setCaptureUi(await api.capture.setPaused(!paused));
     });
     api.on("capture:changed", setCaptureUi);
+    api.on("updates:changed", setUpdateUi);
+    el.update.addEventListener("click", () => api.updates.install());
 
     el.emptyTrash.addEventListener("click", emptyTrash);
 

@@ -1079,6 +1079,25 @@ app.whenReady().then(async () => {
     ok("quick paste has a shortcut of its own", st.quick.shown === "Win + Alt + C" && st.quick.reset === "Win + Alt + C" &&
        st.quick.saved === "Ctrl + Alt + J / Saved. Ctrl + Alt + J now opens quick paste. / Win + Alt + V", JSON.stringify(st.quick));
     ok("which cannot be the one that opens ClipCanvas", /already opens ClipCanvas/.test(st.quick.refused) && st.quick.kept === "Win + Alt + C", st.quick.refused);
+    {
+      const js = (code) => sw.webContents.executeJavaScript(code, true);
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const see = () => js(`["updates-name", "updates-hint", "updates-go"].map((id) => document.getElementById(id).textContent).join(" / ")`);
+      const button = () => run(`(() => { const b = document.getElementById("update"); return b.hidden ? "" : b.textContent + (b.disabled ? " (off)" : ""); })()`);
+      const first = await see();
+      await js(`document.getElementById("updates-go").click()`); await wait(250);
+      ok("Settings says which version this is, and looks for a newer one when asked",
+         first === "You have version 0.0.0-verify / Not looked yet. / Look now" && /That is the newest one\./.test(await see()) && (await button()) === "", await see());
+      host.updater.newer = "9.9.9";
+      await js(`document.getElementById("updates-go").click()`); await wait(250);
+      ok("a newer one is offered there and in the top bar", /^Version 9\.9\.9 is out .* Update and restart$/.test(await see()) && (await button()) === "Update to 9.9.9", await see());
+      await run(`document.getElementById("update").click()`); await wait(200);
+      ok("its button downloads it, and shows how far that is", (await button()) === "Downloading 62% (off)" && /Downloading version 9\.9\.9 \/ 62%/.test(await see()), await button());
+      await wait(500);
+      ok("and restarts", host.calls.includes("restart") && (await button()) === "Restarting… (off)", await button());
+      await js(`document.getElementById("updates-on").click()`); await wait(150);
+      ok("looking can be switched off", !(await js(`document.getElementById("updates-on").checked`)));
+    }
     ok("keys and tokens are skipped unless turned off", st.never.secrets && st.never.secretsOff);
     ok("programs copied from are offered, except those already listed",
        st.never.first === "KeePass" && st.never.offered === ",chrome.exe", JSON.stringify(st.never));

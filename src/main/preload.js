@@ -18,7 +18,7 @@
 
 const { contextBridge, ipcRenderer } = require("electron");
 
-const EVENTS = ["clip:added", "clips:forgotten", "capture:changed", "settings:changed", "workspaces:changed"];
+const EVENTS = ["clip:added", "clips:forgotten", "capture:changed", "settings:changed", "workspaces:changed", "updates:changed"];
 
 async function safeInvoke(channel, ...args) {
   const res = await ipcRenderer.invoke(channel, ...args);
@@ -72,6 +72,13 @@ const api = {
     setSkipSecrets: (on) => safeInvoke("settings:setSkipSecrets", on),
     setNeverFrom: (names) => safeInvoke("settings:setNeverFrom", names),
     chooseNeverFrom: () => safeInvoke("settings:chooseNeverFrom"),
+  },
+  // What each leads to comes as an "updates:changed" event.
+  updates: {
+    get: () => safeInvoke("updates:get"),
+    setOn: (on) => safeInvoke("updates:setOn", on),
+    look: () => safeInvoke("updates:look"),
+    install: () => safeInvoke("updates:install"),
   },
   app: {
     welcomed: () => safeInvoke("app:welcomed"),

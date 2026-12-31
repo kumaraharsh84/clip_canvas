@@ -1,6 +1,6 @@
 // ─── src/renderer/settings.js ────────────────────────────────────────────────
-// The Settings window: the global shortcuts, capture, workspaces, privacy, start-up,
-// storage, about.
+// The Settings window: the global shortcuts, capture, workspaces, privacy,
+// start-up, updates, storage, about.
 //
 // Everything is saved as it changes -- there is no Save button to forget.
 // The window keeps no settings of its own: every change goes to main.js, and
@@ -21,6 +21,7 @@
   const api = window.api;
   const $ = (id) => document.getElementById(id);
   let state = null;
+  let updates = null;
   const SHORTCUTS = { open: "opens ClipCanvas", quick: "opens quick paste" }; // and what each does
   let recording = null; // the shortcut being recorded, a key of SHORTCUTS
   let swallowKeyup = false;
@@ -33,6 +34,8 @@
     renderWorkspaces(await api.workspaces.get());
     api.on("settings:changed", render);
     api.on("workspaces:changed", renderWorkspaces);
+    renderUpdates(await api.updates.get());
+    api.on("updates:changed", renderUpdates);
     api.on("capture:changed", (capture) => {
       state.capture = capture;
       renderCapture();
@@ -78,6 +81,24 @@
     const c = state.capture;
     $("capture").checked = !c.paused;
     $("capture-error").hidden = !c.error || c.paused;
+  }
+
+  function renderUpdates(u) {
+    updates = u;
+    const { status, version, percent, error, looked } = u;
+    $("updates-on").checked = u.on;
+    $("updates-on").disabled = !u.possible;
+    $("updates-name").textContent = {
+      available: `Version ${version} is out`, downloading: `Downloading version ${version}`, installing: `Installing version ${version}`,
+    }[status] || `You have version ${state.version}`;
+    $("updates-hint").textContent = !u.possible ? "This ClipCanvas runs from its source code. Only an installed one can be updated."
+      : {
+        looking: "Looking…", none: "That is the newest one.", failed: error, downloading: `${percent}%`,
+        available: "Installing it closes ClipCanvas for about a minute. Your clips stay as they are.",
+        installing: "ClipCanvas closes now, and starts again by itself.",
+      }[status] || (looked ? `Last looked ${new Date(looked).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}` : "Not looked yet.");
+    $("updates-go").textContent = status === "available" ? "Update and restart" : "Look now";
+    $("updates-go").disabled = !u.possible || ["looking", "downloading", "installing"].includes(status);
   }
 
   function renderWorkspaces({ list, savingTo }) {
@@ -264,6 +285,9 @@
       state.capture = await api.capture.setPaused(!e.target.checked);
       renderCapture();
     });
+    $("updates-on").addEventListener("change", (e) => api.updates.setOn(e.target.checked));
+    $("updates-go").addEventListener("click", () => (updates.status === "available" ? api.updates.install() : api.updates.look()));
+
     $("workspace-new").addEventListener("submit", async (e) => {
       e.preventDefault();
       if (await workspaces(api.workspaces.create($("workspace-name").value))) $("workspace-name").value = "";

@@ -9,6 +9,8 @@ const os = require("os");
 const hotkeys = require("../src/main/hotkey");
 const { Shortcut } = require("../src/main/shortcut");
 const { Workspaces } = require("../src/main/workspaces");
+const { Updates } = require("../src/main/updates");
+const { EventEmitter } = require("events");
 const { programList } = require("../src/main/privacy");
 const { ipcHandlers, registerIpc } = require("../src/main/ipc");
 
@@ -23,11 +25,22 @@ const { ipcHandlers, registerIpc } = require("../src/main/ipc");
  * @param {number}  [o.saveTo]   the workspace copies go to, and the first one in view
  * @returns {object} `calls`, what was asked of it; `reading`, the text to find in a
  *   picture, or an Error; `asked` and `answer`, the last question and the button to
- *   press; `welcome`, whether this is the first launch
+ *   press; `welcome`, whether this is the first launch; `updater`, electron-updater's
+ *   stand-in, whose `newer` is the version it finds
  */
 function standIn({ db, storageDir, saveTo }) {
-  const host = { calls: [], reading: "", asked: null, answer: 0, welcome: false };
+  const updater = Object.assign(new EventEmitter(), {
+    newer: null,
+    checkForUpdates: async () => ({ isUpdateAvailable: !!updater.newer, updateInfo: { version: updater.newer } }),
+    downloadUpdate: async () => {
+      updater.emit("download-progress", { percent: 62.5 });
+      await new Promise((r) => setTimeout(r, 400));
+    },
+    quitAndInstall: () => { host.calls.push("restart"); },
+  });
+  const host = { calls: [], reading: "", asked: null, answer: 0, welcome: false, updater };
   const { calls } = host;
+  const tell = (event, state) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(event, state); };
   const view = Object.create(db);
   view.emptyTrash = (o) => db.getTrashSummary(o);
   const kept = { saveTo };
@@ -35,7 +48,10 @@ function standIn({ db, storageDir, saveTo }) {
   host.workspaces = new Workspaces({
     db, settings,
     ask: async (question) => { host.asked = question; return { response: host.answer }; },
-    onChanged: (state) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send("workspaces:changed", state); },
+    onChanged: (state) => tell("workspaces:changed", state),
+  });
+  const updates = new Updates({
+    updater: () => updater, settings, quitting() {}, onChanged: (state) => tell("updates:changed", state),
   });
 
   // The Settings window. The shortcuts are the app's own (shortcut.js) but for
@@ -68,6 +84,7 @@ function standIn({ db, storageDir, saveTo }) {
   const table = ipcHandlers({
     db: view,
     workspaces: host.workspaces,
+    updates,
     copyBack() {},
     // Windows' recognition itself: verify-ocr.js.
     readImage: async (id) => {

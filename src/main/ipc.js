@@ -19,6 +19,7 @@
  * @param {object}   host
  * @param {object}   host.db               ClipDatabase
  * @param {object}   host.workspaces       Workspaces (workspaces.js)
+ * @param {object}   host.updates          Updates (updates.js)
  * @param {function} host.copyBack         (id) => put that clip on the clipboard
  * @param {function} host.readImage        async (id) => read that image's text (ocr.js), store it,
  *                                         and answer the clip
@@ -46,7 +47,7 @@
  * @returns {Object<string, function>} channel -> handler
  */
 function ipcHandlers(host) {
-  const { db, workspaces } = host;
+  const { db, workspaces, updates } = host;
   const scoped = (opts) => ({ ...opts, workspaceId: workspaces.viewing });
 
   return {
@@ -71,6 +72,11 @@ function ipcHandlers(host) {
     "clips:forgetRecent": () => host.forgetRecent(),
     "clips:dayCounts": (opts) => db.getDayCounts(scoped(opts)),
     "clips:forDays": (opts) => db.getClipsForDays(scoped(opts)),
+
+    "updates:get": () => updates.state(),
+    "updates:setOn": (on) => updates.setOn(on),
+    "updates:look": () => updates.look(),
+    "updates:install": () => updates.install(),
 
     // app
     "storage:openFolder": () => host.openStorage(),
