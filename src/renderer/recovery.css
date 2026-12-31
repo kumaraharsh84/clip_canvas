@@ -1,0 +1,40 @@
+/* ─── src/renderer/recovery.css ───────────────────────────────────────────────
+   The recovery key window. Colours and form controls come from theme.css.
+   ───────────────────────────────────────────────────────────────────────────── */
+
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 13px/1.5 var(--sans); }
+main { display: flex; flex-direction: column; height: 100%; padding: 24px 28px 20px; }
+h1 { font-size: 20px; font-weight: 600; margin: 0 0 8px; }
+#lead { margin: 0 0 18px; color: var(--dim); }
+
+#key {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  justify-content: center;
+  gap: 8px 22px;
+  margin: 0 0 12px;
+  padding: 18px 0;
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  font: 600 20px var(--mono);
+  letter-spacing: .08em;
+}
+.buttons { display: flex; align-items: center; gap: 8px; margin: 0 0 14px; }
+.hint { color: var(--dim); font-size: 12px; margin: 0 0 16px; }
+#confirm { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+#confirm input { margin: 0; width: 15px; height: 15px; accent-color: var(--ok); }
+
+#entry { width: 100%; padding: 10px 12px; font: 14px var(--mono); text-transform: uppercase; }
+#entry::placeholder { color: #45566a; }
+
+.msg { margin: 0; font-size: 12px; }
+.msg.ok { color: var(--ok); }
+.msg.error { color: var(--danger); margin-top: 12px; }
+
+footer { display: flex; align-items: center; gap: 10px; margin-top: auto; }
+.gap { flex: 1; }
+button { padding: 6px 14px; }
+button.primary { border-color: var(--accent); color: var(--accent); }
+button.link { background: none; border: none; color: var(--accent); padding: 0; }
+button.link:hover { text-decoration: underline; }
