@@ -797,6 +797,54 @@ app.whenReady().then(async () => {
       ok("a plain drag still moves the canvas, and selects nothing",
          (await run("window.__tc.viewport.x")) < p.x && (await seen()).marks.length === 0);
 
+      // A clip that matters is not deleted without asking.
+      // A button acts on the character Enter types, not on the key going down.
+      const enter = async () => { win.webContents.sendInputEvent({ type: "char", keyCode: "\r" }); await press("Return"); };
+      const asked = () => run(`(() => { const d = document.getElementById("ask"); return d.open ? d.innerText.replace(/\\s+/g, " ") : ""; })()`);
+      p = await at();
+      await click(p.cards[named]);
+      await press("Delete");
+      let q = await asked();
+      ok("Delete on a named clip asks first, and says its name",
+         /^Are you sure you want to delete this clip\? You named it “the office wifi”\./.test(q) && trashed([named]) === 0, q);
+      await shot("ask-named");
+      const still = await run("window.__tc.viewport.x");
+      await press("Delete"); await press("Right"); await press("A", ["control"]);
+      ok("while it asks, other keys do nothing", (await asked()) === q && trashed([named]) === 0 &&
+         (await run("window.__tc.viewport.x")) === still && (await seen()).open === "c" + named && (await seen()).text === "");
+      await press("Escape");
+      ok("Esc keeps the clip, and leaves it open", !(await asked()) && trashed([named]) === 0 && (await seen()).details);
+      await press("Delete"); await enter();
+      ok("Enter keeps it too", !(await asked()) && trashed([named]) === 0 && (await seen()).details);
+      await run(`document.getElementById("d-delete").click()`);
+      await wait(200);
+      ok("the Delete button asks as well", (await asked()) === q);
+      await press("Tab"); await enter();
+      ok("Delete in the question deletes it", !(await asked()) && trashed([named]) === 1 && !(await seen()).details);
+      await press("Z", ["control"]);
+      ok("and Ctrl+Z brings it back, name and all", trashed([named]) === 0 && db.getClipById(named).title === "the office wifi");
+      await run(WAIT_COUNT(total));
+
+      db.updateClip(starred, { is_pinned: 1 });
+      win.webContents.send("clip:added", { id: a });
+      await wait(600);
+      p = await at();
+      await click(p.cards[starred]);
+      await press("Delete");
+      q = await asked();
+      ok("it says that a clip is starred and pinned", /You starred it and pinned it\./.test(q), q);
+      await press("Escape"); await press("Escape");
+      await click(p.cards[a], ["control"]);
+      await click(p.cards[named], ["control"]);
+      await click(p.cards[starred], ["control"]);
+      await press("Delete");
+      q = await asked();
+      ok("among several, it says how many matter", /delete these 3 clips\? You starred, pinned or named 2 of them\./.test(q) && trashed([a, named, starred]) === 0, q);
+      await shot("ask-several");
+      await press("Escape");
+      ok("and keeping them keeps the selection", same((await seen()).marks, [a, named, starred]));
+      await press("Escape");
+
       // In Trash, the same selection is restored.
       const show = (filter) => run(`(async () => { const s = document.getElementById("filter"); s.value = "${filter}"; s.dispatchEvent(new Event("change")); s.blur();
         await new Promise((r) => setTimeout(r, 400)); await window.__tc.whenIdle(); })()`);

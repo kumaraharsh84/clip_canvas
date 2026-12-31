@@ -20,7 +20,7 @@
 (function () {
   "use strict";
 
-  const { mountTimeCanvas, mountTimelineStrip } = window.ClipCanvasTimeCanvas;
+  const { mountTimeCanvas, mountTimelineStrip, nameOf, isImportant } = window.ClipCanvasTimeCanvas;
   const api = window.api;
 
   const THUMB_WIDTH = 512; // as in src/main/images.js
@@ -39,6 +39,7 @@
     dBody: $("d-bodywrap"), dMeta: $("d-meta"), dClose: $("d-close"), dCopies: $("d-copies"),
     dCopy: $("d-copy"), dStar: $("d-star"), dPin: $("d-pin"),
     dArchive: $("d-archive"), dDelete: $("d-delete"), dRestore: $("d-restore"),
+    ask: $("ask"), askTitle: $("ask-title"), askWhy: $("ask-why"),
   };
 
   let tc = null;
@@ -332,9 +333,9 @@
     ]);
   }
 
-  /** The ids of the clips selected, if they are in Trash (or not). */
+  /** The clips selected, if they are in Trash (or not). */
   function selection(inTrash) {
-    return (selected ? [selected] : marks).filter((c) => !!c.deleted_at === inTrash).map((c) => c.id);
+    return (selected ? [selected] : marks).filter((c) => !!c.deleted_at === inTrash);
   }
 
   /**
@@ -342,13 +343,36 @@
    * Deselects first, so a second press finds nothing to delete.
    */
   async function deleteSelected() {
-    const ids = selection(false);
-    if (!ids.length) return;
+    const clips = selection(false);
+    if (!clips.length || (clips.some(isImportant) && !(await sureToDelete(clips)))) return;
+    const ids = clips.map((c) => c.id);
     undoable.push(ids);
     deselect();
     await api.clips.remove(ids);
     refreshSoon();
     showBar(`${clipsText(ids.length)} moved to Trash`, [["Undo", undo]], 8000);
+  }
+
+  /** Ask before deleting clips that matter, saying why they do. Enter and Esc keep them. */
+  function sureToDelete(clips) {
+    let why;
+    if (clips.length === 1) {
+      const [c] = clips;
+      why = "You " + new Intl.ListFormat("en").format([
+        nameOf(c) && `named it “${nameOf(c)}”`, c.is_starred && "starred it", c.is_pinned && "pinned it",
+      ].filter(Boolean)) + ".";
+    } else {
+      const n = clips.filter(isImportant).length;
+      why = `You starred, pinned or named ${n === clips.length ? "all" : n.toLocaleString()} of them.`;
+    }
+    el.askTitle.textContent = "Are you sure you want to delete " +
+      (clips.length === 1 ? "this clip?" : `these ${clipsText(clips.length)}?`);
+    el.askWhy.textContent = why;
+    el.ask.returnValue = "";
+    el.ask.showModal();
+    return new Promise((resolve) => {
+      el.ask.addEventListener("close", () => resolve(el.ask.returnValue === "delete"), { once: true });
+    });
   }
 
   async function restore(ids) {
@@ -358,7 +382,7 @@
     showBar(`${clipsText(ids.length)} restored`, [], 3000);
   }
 
-  function restoreSelected() { restore(selection(true)); }
+  function restoreSelected() { restore(selection(true).map((c) => c.id)); }
 
   /** Bring back the last delete, then the one before it, and so on. */
   function undo() {
@@ -534,11 +558,21 @@
     el.stage.addEventListener("pointerdown", dismiss, { once: true });
     el.stage.addEventListener("wheel", dismiss, { once: true, passive: true });
 
+    // While a question is open, keys answer it and nothing else.
+    window.addEventListener("keydown", (e) => {
+      if (!el.ask.open) return;
+      e.stopPropagation();
+      if (e.ctrlKey) e.preventDefault(); // Ctrl+A would select the text of the whole window
+    }, true);
+
     document.addEventListener("keydown", (e) => {
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
       if (e.key === "Escape") {
         if (!el.results.hidden) { closeResults(); return; }
-        if (marks.length || !el.details.hidden) { deselect(); return; }
+        if (marks.length || !el.details.hidden) {
+          deselect();
+          return;
+        }
         if (!typing) api.window.hide();
         return;
       }

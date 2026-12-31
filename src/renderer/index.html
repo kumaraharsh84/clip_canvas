@@ -96,6 +96,15 @@
   <div id="timeline"></div>
 </main>
 
+<dialog id="ask" aria-labelledby="ask-title" aria-describedby="ask-why">
+  <b id="ask-title"></b>
+  <p id="ask-why"></p>
+  <form method="dialog">
+    <button value="keep" autofocus>Keep</button>
+    <button value="delete" class="danger">Delete</button>
+  </form>
+</dialog>
+
 <script src="timecanvas.bundle.js"></script>
 <script src="renderer.js"></script>
 </body>

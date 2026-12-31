@@ -82,7 +82,7 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 | Shift+drag | draw a box to select every clip in it |
 | Ctrl+click | add a clip to the selection, or take it out |
 | Ctrl+A | select the clips on screen |
-| Delete | move what is selected to Trash |
+| Delete | move what is selected to Trash; asks first if you starred, pinned or named it |
 | Ctrl+Z | bring back the last delete, then the one before it |
 | double-click | fly into the box under the cursor |
 | right-click / Backspace | fly back out one level |
@@ -101,7 +101,8 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
   are saved to the active workspace; one named Personal is created on first
   run.
 - **Details** — the full text or image, an editable title, and Copy back,
-  Star, Pin, Archive and Delete. Delete moves a clip to Trash; in Trash,
+  Star, Pin, Archive and Delete. Delete moves a clip to Trash, and asks first
+  if you starred, pinned or named it; in Trash,
   Restore brings it back and *Empty trash* deletes everything there for good,
   after telling you how many clips and how much space.
 - **Many clips at once** — a box or Ctrl+A leaves out starred, pinned and

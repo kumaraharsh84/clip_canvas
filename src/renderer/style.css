@@ -181,6 +181,22 @@ button.capture.error::before { background: var(--danger); }
 #legend .sw { width: 9px; height: 9px; border-radius: 2px; }
 #legend .n { color: var(--ink); }
 
+/* ── Asked before an important clip is deleted ─────────────────────────────── */
+#ask {
+  width: min(400px, 90vw);
+  padding: 18px 20px 16px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow: 0 16px 48px #000a;
+}
+#ask::backdrop { background: #0009; }
+#ask b { font-size: 15px; }
+#ask p { margin: 8px 0 18px; color: var(--dim); overflow-wrap: anywhere; }
+#ask form { display: flex; justify-content: flex-end; gap: 8px; }
+#ask button { padding: 5px 16px; }
+
 /* ── Timeline strip ────────────────────────────────────────────────────────── */
 #timeline {
   position: absolute;

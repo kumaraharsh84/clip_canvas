@@ -16,6 +16,7 @@ All notable changes to ClipCanvas. The format follows
 - Many clips can be selected and deleted together: Shift+drag draws a box,
   Ctrl+click adds one, Ctrl+A takes those on screen. Starred, pinned and named
   clips are left out of a box and of Ctrl+A.
+- Deleting a clip you starred, pinned or named asks first.
 - Ctrl+Z, or *Undo* in the bar that follows a delete, brings deleted clips back.
 - Each clip records the program it was copied from, shown in its details.
 - *Never save from*, in Settings: programs whose copies are not saved. It
