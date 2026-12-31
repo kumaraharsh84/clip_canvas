@@ -28,6 +28,16 @@ All notable changes to ClipCanvas. The format follows
   recovery key opens the history when Windows no longer can. An existing
   history is encrypted when you choose to, once you have saved the recovery key.
   Images stay ordinary files.
+- Quick paste: `Win+Alt+C` opens a small window over any program with the newest
+  clips. Typing searches, Enter pastes the chosen one there.
+- *Get text* reads the text in an image with Windows' own recognition, offline.
+  It can be corrected and copied, and search finds the image by it.
+- Workspaces can be added, renamed, recoloured and deleted, and clips moved
+  between them. The top bar says which one copies are saved to, which is
+  remembered and is not changed by looking at another. Search can look in all.
+- The first launch asks what ClipCanvas will be used for.
+- An installed ClipCanvas looks for a new version once a day and installs it
+  when its button is clicked. Settings can turn this off.
 - *Forget the last 10 minutes*, in the tray menu and in Settings, deletes what
   was just copied for good. Starred, pinned and named clips stay.
 
@@ -42,8 +52,9 @@ All notable changes to ClipCanvas. The format follows
 - A search that matches more than 1,000 clips is ranked among its newest
   1,000 matches.
 - A new installation starts with a single workspace, Personal.
-- The workspace and board selectors appear only when there is more than one
-  to choose from.
+- Opened by hand, ClipCanvas shows its window. Started with Windows, it waits in
+  the tray.
+- The installer is named `ClipCanvas-Setup-<version>.exe`.
 - The corner readout shows the zoom level. Draw timings are shown in
   development runs only.
 - Installing from source compiles nothing: the SQLite library comes ready-made.
@@ -79,6 +90,7 @@ All notable changes to ClipCanvas. The format follows
 
 ### Removed
 
+- The board selector. No clip could be put on a board.
 - IPC channels and database queries the app no longer used.
 
 ## [2.2.0] — 2026-09-26
