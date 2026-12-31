@@ -36,7 +36,7 @@ const Database = require("better-sqlite3-multiple-ciphers");
 const { categorize, CLASSIFIER_VERSION } = require("./classifyText");
 const { isImportant } = require("../renderer/canvas/important");
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 const SEARCH_LIMIT_MAX = 200;       // results per search
 const SEARCH_RECENT_MATCHES = 1000; // a query matching more clips than this is ranked among its newest
 const DAY_REQUEST_MAX_DAYS = 400;     // days per getClipsForDays call
@@ -48,20 +48,24 @@ const SAME_COPY_SECONDS = 3;          // the same text again this soon is one co
 // column's default, and what every clip saved before programs were recorded has.
 const UNKNOWN_SOURCE = "clipboard";
 
-// Rebuilds a clip's search entry. Only on the columns the index reads: an
-// unqualified AFTER UPDATE fired on every star, pin, archive and category
-// write, deleting and re-inserting the clip's whole text into the index.
-const FTS_UPDATE_TRIGGER = `
-  CREATE TRIGGER clips_au AFTER UPDATE OF title, content, tags, source, type ON clips BEGIN
-    INSERT INTO clips_fts(clips_fts, rowid, title, content, tags, source)
-    VALUES ('delete', old.id, old.title,
-            CASE WHEN old.type = 'image' THEN '' ELSE old.content END,
-            old.tags, old.source);
-    INSERT INTO clips_fts(rowid, title, content, tags, source)
-    VALUES (new.id, new.title,
-            CASE WHEN new.type = 'image' THEN '' ELSE new.content END,
-            new.tags, new.source);
-  END;`;
+// What keeps the search index in step with the clips. An image is found by the
+// text read from it (ocr.js), never by its content: old versions kept the
+// picture itself there.
+const ftsRow = (r) => `${r}.id, ${r}.title,
+  CASE WHEN ${r}.type = 'image' THEN COALESCE(${r}.image_text, '') ELSE ${r}.content END, ${r}.tags, ${r}.source`;
+const FTS_IN = `INSERT INTO clips_fts(rowid, title, content, tags, source) VALUES (${ftsRow("new")});`;
+const FTS_OUT = `INSERT INTO clips_fts(clips_fts, rowid, title, content, tags, source) VALUES ('delete', ${ftsRow("old")});`;
+// The update one only on the columns the index reads: an unqualified AFTER
+// UPDATE fires on every star, pin, archive and category write, and takes the
+// clip's whole text out of the index and puts it back.
+const FTS_TRIGGERS = `
+  DROP TRIGGER IF EXISTS clips_ai;
+  DROP TRIGGER IF EXISTS clips_ad;
+  DROP TRIGGER IF EXISTS clips_au;
+  CREATE TRIGGER clips_ai AFTER INSERT ON clips BEGIN ${FTS_IN} END;
+  CREATE TRIGGER clips_ad AFTER DELETE ON clips BEGIN ${FTS_OUT} END;
+  CREATE TRIGGER clips_au AFTER UPDATE OF title, content, tags, source, type, image_text ON clips
+    BEGIN ${FTS_OUT} ${FTS_IN} END;`;
 
 class ClipDatabase {
   /**
@@ -169,6 +173,8 @@ class ClipDatabase {
     // v9: every time this text was copied that day, as a JSON array of Unix
     // seconds, oldest first. NULL: once, at created_at. See addTextCopy().
     addColumn("clips", "copy_times", "TEXT DEFAULT NULL");
+    // v12: the text read from an image (ocr.js), as its owner corrected it.
+    addColumn("clips", "image_text", "TEXT DEFAULT NULL");
 
     // idx_clips_day_counts holds every column getDayCounts reads, so the counts
     // never touch the table; its leading columns also find one day's clips.
@@ -233,8 +239,7 @@ class ClipDatabase {
 
   /**
    * fts5 with content='clips' keeps no copy of the text: it indexes the base
-   * table by rowid and the triggers keep it in step. Image clips are indexed
-   * with an empty body so base64 payloads never enter the index.
+   * table by rowid and the triggers keep it in step.
    */
   migrateFts() {
     const db = this.db;
@@ -242,14 +247,10 @@ class ClipDatabase {
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='clips_fts'")
       .get();
     if (exists) {
-      // Databases from before v6 have the unqualified update trigger.
+      // Databases from before v12 have triggers that do not know image_text,
+      // and before v6 an update trigger on every column.
       const au = db.prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name='clips_au'").get();
-      if (!au || !/AFTER\s+UPDATE\s+OF\b/i.test(au.sql)) {
-        db.transaction(() => {
-          db.exec("DROP TRIGGER IF EXISTS clips_au");
-          db.exec(FTS_UPDATE_TRIGGER);
-        })();
-      }
+      if (!au || !au.sql.includes("image_text")) db.transaction(() => db.exec(FTS_TRIGGERS))();
       return;
     }
 
@@ -258,22 +259,8 @@ class ClipDatabase {
         title, content, tags, source,
         content='clips', content_rowid='id'
       );
-
-      CREATE TRIGGER clips_ai AFTER INSERT ON clips BEGIN
-        INSERT INTO clips_fts(rowid, title, content, tags, source)
-        VALUES (new.id, new.title,
-                CASE WHEN new.type = 'image' THEN '' ELSE new.content END,
-                new.tags, new.source);
-      END;
-
-      CREATE TRIGGER clips_ad AFTER DELETE ON clips BEGIN
-        INSERT INTO clips_fts(clips_fts, rowid, title, content, tags, source)
-        VALUES ('delete', old.id, old.title,
-                CASE WHEN old.type = 'image' THEN '' ELSE old.content END,
-                old.tags, old.source);
-      END;
     `);
-    db.exec(FTS_UPDATE_TRIGGER);
+    db.exec(FTS_TRIGGERS);
     db.exec("INSERT INTO clips_fts(clips_fts) VALUES('rebuild')");
   }
 
@@ -495,10 +482,10 @@ class ClipDatabase {
       return this.db.prepare(`
         SELECT c.* FROM clips c
          WHERE ${sql}
-           AND (c.content LIKE ? OR c.title LIKE ? OR c.tags LIKE ?)
+           AND (c.content LIKE ? OR c.title LIKE ? OR c.tags LIKE ? OR c.image_text LIKE ?)
          ORDER BY c.created_at DESC
          LIMIT ?
-      `).all(...params, like, like, like, limit).map(hydrate);
+      `).all(...params, like, like, like, like, limit).map(hydrate);
     }
   }
 
@@ -599,7 +586,7 @@ class ClipDatabase {
   }
 
   updateClip(id, patch) {
-    const allowed = ["title", "is_starred", "is_archived", "is_pinned"];
+    const allowed = ["title", "is_starred", "is_archived", "is_pinned", "image_text"];
     const sets = [];
     const params = [];
     for (const key of allowed) {

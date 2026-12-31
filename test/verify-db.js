@@ -118,7 +118,17 @@ async function run() {
     const ws = db.listWorkspaces()[0].id;
     for (const [type, content] of samples) db.addClip({ type, content, workspace_id: ws });
     db.db.exec(`
-      DROP TRIGGER clips_au;
+      DROP TRIGGER clips_ai; DROP TRIGGER clips_ad; DROP TRIGGER clips_au;
+      CREATE TRIGGER clips_ai AFTER INSERT ON clips BEGIN
+        INSERT INTO clips_fts(rowid, title, content, tags, source)
+        VALUES (new.id, new.title, CASE WHEN new.type = 'image' THEN '' ELSE new.content END, new.tags, new.source);
+      END;
+      CREATE TRIGGER clips_ad AFTER DELETE ON clips BEGIN
+        INSERT INTO clips_fts(clips_fts, rowid, title, content, tags, source)
+        VALUES ('delete', old.id, old.title, CASE WHEN old.type = 'image' THEN '' ELSE old.content END, old.tags, old.source);
+      END;
+      ALTER TABLE clips DROP COLUMN image_text;
+      INSERT INTO clips (type, content, title, workspace_id) VALUES ('image', NULL, 'Image 800x600', ${ws});
       CREATE TRIGGER clips_au AFTER UPDATE ON clips BEGIN
         INSERT INTO clips_fts(clips_fts, rowid, title, content, tags, source)
         VALUES ('delete', old.id, old.title, CASE WHEN old.type = 'image' THEN '' ELSE old.content END, old.tags, old.source);
@@ -141,8 +151,8 @@ async function run() {
     ok("update trigger now fires only on indexed columns", /AFTER\s+UPDATE\s+OF/i.test(trig));
     const missing = db2.db.prepare("SELECT COUNT(*) n FROM clips WHERE category IS NULL OR category_v <> ?").get(CLASSIFIER_VERSION).n;
     ok("every clip got a category", missing === 0, `${missing} missing`);
-    ok("schema versions 6 to 10 recorded",
-       db2.db.prepare("SELECT COUNT(*) n FROM schema_version WHERE version BETWEEN 6 AND 10").get().n === 5);
+    ok("schema versions 6 to 12 recorded",
+       db2.db.prepare("SELECT COUNT(*) n FROM schema_version WHERE version BETWEEN 6 AND 12").get().n === 7);
     ok("clips from before copy times were kept count as copied once",
        db2.searchClips({ query: "tests", workspaceId: ws })[0].copy_times === null);
     const indexes = (d) => d.db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name").all().map((r) => r.name).join(", ");
@@ -157,6 +167,24 @@ async function run() {
     ok("a starred clip is found once", db2.searchClips({ query: "tests", workspaceId: ws }).length === 1);
     db2.updateClip(id, { title: "zebracorn" });
     ok("a title edit is searchable", db2.searchClips({ query: "zebracorn", workspaceId: ws }).length === 1);
+
+    // The text read from an image, one that was there before the migration included.
+    const find = (query) => db2.searchClips({ query, workspaceId: ws }).map((c) => c.id).join();
+    const image = db2.searchClips({ query: "800x600", workspaceId: ws })[0].id;
+    db2.updateClip(image, { image_text: "boarding quokka gate" });
+    ok("an image is found by the text read from it", find("quokka") === String(image) && find("800x600") === String(image));
+    db2.updateClip(image, { image_text: "boarding wombat gate" });
+    ok("and by that text as corrected, not as it was", find("wombat") === String(image) && find("quokka") === "");
+    ok("a search that fts5 cannot read finds it too", (() => {
+      const real = db2.db.prepare.bind(db2.db);
+      db2.db.prepare = (sql) => { if (/MATCH/.test(sql)) throw new Error("malformed MATCH"); return real(sql); };
+      try { return find("wombat") === String(image); } finally { db2.db.prepare = real; }
+    })());
+    db2.deleteClips([image]);
+    db2.emptyTrash({ workspaceId: ws });
+    db2.db.exec("INSERT INTO clips_fts(clips_fts, rank) VALUES ('integrity-check', 0)");
+    ok("deleted for good, its words leave the search index",
+       db2.db.prepare("SELECT COUNT(*) n FROM clips_fts WHERE clips_fts MATCH 'wombat OR quokka'").get().n === 0);
     db2.close();
   }
 
