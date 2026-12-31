@@ -2,7 +2,8 @@
 // Electron main process: windows, tray, global hotkey, clipboard watcher, IPC.
 //
 // How the app behaves:
-//   - it starts as a tray utility; the window may start hidden
+//   - it is a tray utility: started with Windows it shows no window, started by
+//     hand it does
 //   - a global shortcut toggles the window (Win+Alt+V unless changed in
 //     Settings, or taken; see hotkey.js for why it is not Ctrl+Shift+V), and
 //     another opens quick paste (quickpaste.js)
@@ -47,6 +48,7 @@ const { ipcHandlers, recoveryHandlers, quickHandlers, registerIpc: registerHandl
 const pkg = require("../../package.json");
 
 const IS_DEV = process.argv.includes("--dev");
+const AT_SIGN_IN = "--hidden"; // passed by the start-with-Windows entry
 const FORGET_MINUTES = 10;
 
 let win = null;
@@ -84,7 +86,7 @@ app.on("child-process-gone", (_e, d) => log.error(d.type, "process gone:", d.rea
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => showPanel());
+  app.on("second-instance", (_e, argv) => { if (!argv.includes(AT_SIGN_IN)) showPanel(); });
   app.whenReady().then(start).catch((err) => {
     log.error("startup failed:", err);
     app.exit(1);
@@ -191,7 +193,7 @@ function createWindow() {
   });
 
   win.loadFile(path.join(__dirname, "..", "renderer", "index.html"));
-  win.once("ready-to-show", () => { if (IS_DEV || needsWelcome()) showPanel(); });
+  win.once("ready-to-show", () => { if (!process.argv.includes(AT_SIGN_IN)) showPanel(); });
 
   // Close hides. Only an explicit tray Quit actually exits.
   win.on("close", (e) => {
@@ -530,7 +532,7 @@ function captureState() {
 function applyAutoStart(enabled) {
   try {
     const quote = (s) => (/\s/.test(s) ? `"${s}"` : s);
-    const args = app.isPackaged ? [] : [quote(app.getAppPath().replace(/\\/g, "/"))];
+    const args = [...(app.isPackaged ? [] : [quote(app.getAppPath().replace(/\\/g, "/"))]), AT_SIGN_IN];
     app.setLoginItemSettings({ openAtLogin: enabled, path: quote(process.execPath), args, name: "ClipCanvas" });
   } catch (err) {
     log.error("could not update start-with-Windows:", err.message);
