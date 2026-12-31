@@ -46,9 +46,9 @@ jobs:
       - name: Committed bundle matches its sources
         run: npm run bundle:check
 
-  # The checks that need Electron itself: the database layer (better-sqlite3
-  # is built for Electron's Node) and the whole app end to end, on a database
-  # of synthetic clips. On Windows, because ClipCanvas is a Windows app.
+  # The checks that need Electron itself: the database layer, its encryption
+  # (with Windows' own data protection) and the whole app end to end, on a
+  # database of synthetic clips. On Windows, because ClipCanvas is a Windows app.
   app:
     runs-on: windows-latest
     timeout-minutes: 20
@@ -59,12 +59,10 @@ jobs:
           node-version: 22
           cache: npm
 
-      # A full install this time: it downloads Electron, and the postinstall
-      # step fetches better-sqlite3 built for it.
       - name: Install
         run: npm ci
 
-      - name: Database layer
+      - name: Database layer and encryption
         run: npm run test:db
 
       - name: The app, end to end

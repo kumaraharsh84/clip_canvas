@@ -23,6 +23,10 @@ All notable changes to ClipCanvas. The format follows
 - Text that holds a private key, an API key, an access token or a link with a
   password in it is not saved, and the window says so. Settings can turn this
   off.
+- The database is encrypted. Windows keeps the key for your account, and a
+  recovery key opens the history when Windows no longer can. An existing
+  history is encrypted when you choose to, once you have saved the recovery key.
+  Images stay ordinary files.
 - *Forget the last 10 minutes*, in the tray menu and in Settings, deletes what
   was just copied for good. Starred and pinned clips stay.
 
@@ -41,7 +45,8 @@ All notable changes to ClipCanvas. The format follows
   to choose from.
 - The corner readout shows the zoom level. Draw timings are shown in
   development runs only.
-- The installer leaves out better-sqlite3's source code and the binaries
+- Installing from source compiles nothing: the SQLite library comes ready-made.
+- The installer leaves out the SQLite library's source code and the binaries
   for other platforms: about 23 MB less on disk.
 - Captured pictures are written to disk without holding up the app, and a
   new copy is announced to the windows by its id alone.

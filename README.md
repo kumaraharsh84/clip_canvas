@@ -30,8 +30,8 @@ folders; you zoom in.
 - **Colour says what it is.** Prose, short snippets, links and images each have
   a colour, and so does code in each language: JavaScript, Python, SQL, HTML,
   CSS, JSON / config and shell.
-- **Local.** One SQLite file and a folder of images on your own machine. Nothing
-  is uploaded.
+- **Local.** One encrypted SQLite file and a folder of images on your own
+  machine. Nothing is uploaded.
 
 ![A year of clips: every day is a cell, filled with what was copied that day](docs/overview.png)
 
@@ -49,7 +49,7 @@ synthetic clips.</sub>
 ## Quick start
 
 ```bash
-npm install     # also rebuilds better-sqlite3 for Electron (postinstall)
+npm install
 npm start       # the first run downloads Electron itself, about 130 MB
 ```
 
@@ -129,13 +129,21 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
   not captured, and neither is anything a password manager marks as private,
   copied in a program on the *Never save from* list, or holding a key or token.
   Capture can be paused from the tray or the top bar.
-- **Storage.** [better-sqlite3](https://github.com/WiseLibs/better-sqlite3),
-  with additive migrations and an FTS5 search index kept in step by triggers.
+- **Storage.** SQLite, through the build of
+  [better-sqlite3](https://github.com/WiseLibs/better-sqlite3) that can
+  [encrypt the file](https://github.com/m4heshd/better-sqlite3-multiple-ciphers)
+  (ChaCha20-Poly1305), with additive migrations and an FTS5 search index kept in step by triggers.
   Everything that runs on every copy or every keystroke is answered from an
   index or from a bounded number of rows, so it does not slow down as the
   history grows.
   Images reach the window through a `clip-asset://` protocol that resolves
   nothing outside the storage folder.
+- **Encryption.** A random key is made on the first run and kept in
+  `clipcanvas.key`, protected by Windows for your account (DPAPI). The recovery
+  key is that same key in a form to write down. A database from before
+  encryption is copied, encrypted and compared with the original row by row
+  before it takes its place; whenever that is interrupted, one complete
+  database is left.
 - **Canvas.** A canvas-2D engine in [`src/renderer/canvas`](src/renderer/canvas/README.md):
   a fixed calendar for years, months and days; inside each day an
   order-preserving strip treemap of hours and clips, with per-card font fitting
@@ -159,7 +167,7 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
 | `npm run build` | build the Windows installer into `dist/` |
 | `npm test` | classification, calendar, layout, clipboard watcher, image-protocol, shortcut, privacy and IPC checks, on plain Node |
 | `npm run lint` | ESLint (correctness rules only) |
-| `npm run test:db` | database migration and per-day queries (under Electron) |
+| `npm run test:db` | database migration, per-day queries and encryption (under Electron) |
 | `npm run verify:app` | check the real app end to end, against a copy of your database, or synthetic clips when there is none |
 | `npm run bundle` | rebuild the canvas bundle after editing `src/renderer/canvas/` |
 | `npm run demo` | serve the demo at <http://localhost:8790> |
@@ -188,7 +196,10 @@ src/
     log.js             the log file
     settings.js        small settings file (shortcut, pause, privacy, start with Windows)
     db.js              SQLite data layer
+    vault.js           opens the database with its key, and encrypts an older one
+    dbkey.js           the key: made, kept by Windows, written down as the recovery key
     preload.js         the bridge to the windows: one function per channel
+    preload-recovery.js  the bridge of the recovery key window
     assetProtocol.js   clip-asset:// -- serves stored images
     classifyText.js    the type a captured clip is stored as
   renderer/
@@ -197,6 +208,7 @@ src/
     style.css
     renderer.js        top bar, info panel, details, search
     settings.html      the Settings window (+ settings.css, settings.js)
+    recovery.html      the recovery key window (+ recovery.css, recovery.js)
     canvas/            the Time Canvas engine -- see its README
     timecanvas.bundle.js   built from canvas/
   assets/              logo.svg (+ logo-small.svg for 16-32 px) and icon.ico built from them
@@ -212,6 +224,7 @@ Everything is stored in Electron's user-data folder:
 
 ```text
 C:\Users\<you>\AppData\Roaming\clipcanvas\clipcanvas.db     the database
+C:\Users\<you>\AppData\Roaming\clipcanvas\clipcanvas.key    its key, readable by your Windows account only
 C:\Users\<you>\AppData\Roaming\clipcanvas\storage\images\   captured images
 C:\Users\<you>\AppData\Roaming\clipcanvas\storage\thumbs\   their thumbnails
 C:\Users\<you>\AppData\Roaming\clipcanvas\logs\              clipcanvas.log: errors and events
@@ -239,8 +252,17 @@ The tray menu opens the storage folder and the log.
   marked as free.
 - **Each clip records the program it was copied from**, by the name of its
   `.exe`.
-- **Nothing is encrypted.** Whoever can read your Windows user folder can read
-  your history.
+- **The database is encrypted**, so a copy of the file, or the disk in another
+  computer, cannot be read without its key. Windows keeps the key for your
+  account and ClipCanvas opens without asking, which means it does not protect
+  against someone at your unlocked computer or a program running as you.
+- **Save the recovery key.** After a password reset, or on a new computer,
+  Windows can no longer give ClipCanvas the key; the recovery key is then the
+  only way to your history. ClipCanvas shows it at the start, and later under
+  *Settings → Privacy*.
+- **A history from before encryption** stays readable until you choose *Encrypt*,
+  which the app offers when you open it. The old file is overwritten and removed.
+- **Images are not encrypted.** They are ordinary PNG files.
 - **Never captured:** a copy that an app marks as private, which is what
   password managers do; whatever was on the clipboard when ClipCanvas started;
   anything copied while capture is paused; files copied in Explorer; anything
@@ -257,23 +279,6 @@ The tray menu opens the storage folder and the log.
 
 ## Troubleshooting
 
-### `better_sqlite3.node` was compiled against a different Node.js version
-
-`better-sqlite3` is a native module, and it must match Electron's Node ABI, not
-your system Node's:
-
-```text
-The module better_sqlite3.node was compiled against a different Node.js version.
-NODE_MODULE_VERSION 137. This version of Node.js requires NODE_MODULE_VERSION 121.
-```
-
-Rebuild it for Electron:
-
-```bash
-npx electron-builder install-app-deps
-npm start
-```
-
 ### `Cannot read properties of undefined (reading 'getPath')`
 
 Electron is running as plain Node because `ELECTRON_RUN_AS_NODE=1` is set in
@@ -283,18 +288,6 @@ the shell. Clear it and start again:
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 npm start
 ```
-
-### `better-sqlite3` build error during install
-
-First try:
-
-```bash
-npm install
-npx electron-builder install-app-deps
-```
-
-If it still builds from source and fails, install Visual Studio Build Tools with
-the Desktop development with C++ workload and a Windows SDK, then retry.
 
 ### Build fails: `Cannot create symbolic link ... libcrypto.dylib`
 
@@ -322,6 +315,13 @@ rm -rf "$CACHE"/[0-9]*          # failed attempts leave numbered temp dirs
 The permanent alternative is to turn on **Settings → System → For developers →
 Developer Mode**, which grants symlink privilege to non-admin users; then the
 normal download path works.
+
+### "Your history is locked"
+
+Windows could not give ClipCanvas the key of the database: the password was
+reset, the folder comes from another computer or account, or `clipcanvas.key` is
+missing. Enter the recovery key. Without it the history cannot be opened by
+anyone; *Start a new history* puts the locked file aside, without deleting it.
 
 ### Nothing new is being captured
 
