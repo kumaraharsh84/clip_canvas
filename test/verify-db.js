@@ -227,6 +227,30 @@ async function run() {
     db.close();
   }
 
+  // ── 5a. The newest clips, for quick paste ─────────────────────────────────
+  console.log("\n-- the newest clips --");
+  {
+    const db = fresh("recent");
+    const ws = db.listWorkspaces()[0].id;
+    const other = db.db.prepare("INSERT INTO workspaces (name, slug) VALUES ('Other', 'other')").run().lastInsertRowid;
+    const add = (content, at, workspace_id = ws) => {
+      const { id } = db.addClip({ type: "text", content, workspace_id });
+      db.db.prepare("UPDATE clips SET created_at = ? WHERE id = ?").run(at, id);
+      return id;
+    };
+    const again = add("copied again later", 5000), old = add("old", 1000), elsewhere = add("in another workspace", 4000, other);
+    const gone = add("in Trash", 6000), away = add("archived", 6001);
+    db.deleteClips([gone]);
+    db.updateClip(away, { is_archived: 1 });
+    for (let i = 0; i < 500; i++) add("filler " + i, 10 + i);
+    const got = db.recentClips(3).map((c) => c.id);
+    ok("newest first by the time copied, from every workspace, without Trash and the archive", got.join() === [again, elsewhere, old].join(), got.join());
+    const plan = plansOf(db, () => db.recentClips(3));
+    ok("read from their index, without sorting the history", plan.some((p) => /idx_clips_recent/.test(p)) && !plan.some((p) => /USE TEMP B-TREE FOR ORDER BY/.test(p)), plan.join(" || "));
+    ok("a search can be limited", db.searchClips({ query: "filler", limit: 7 }).length === 7);
+    db.close();
+  }
+
   // ── 5b. One card per text per day ─────────────────────────────────────────
   // The clock is set, not read: near midnight "a minute ago" is another day.
   console.log("\n-- one card per text per day --");

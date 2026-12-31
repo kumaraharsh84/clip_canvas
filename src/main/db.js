@@ -36,7 +36,7 @@ const Database = require("better-sqlite3-multiple-ciphers");
 const { categorize, CLASSIFIER_VERSION } = require("./classifyText");
 const { isImportant } = require("../renderer/canvas/important");
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 const SEARCH_LIMIT_MAX = 200;       // results per search
 const SEARCH_RECENT_MATCHES = 1000; // a query matching more clips than this is ranked among its newest
 const DAY_REQUEST_MAX_DAYS = 400;     // days per getClipsForDays call
@@ -211,6 +211,13 @@ class ClipDatabase {
         ON clips(workspace_id, year, month, day, category, type,
                  created_at, updated_at, deleted_at, is_pinned)
         WHERE is_pinned = 1;
+    `);
+
+    // v11: the newest clips of every workspace, for quick paste. Not by id: a
+    // text copied again keeps its id and moves to the new time.
+    db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_clips_recent
+        ON clips(created_at) WHERE deleted_at IS NULL AND is_archived = 0;
     `);
 
     this.migrateFts();
@@ -426,6 +433,14 @@ class ClipDatabase {
     return out;
   }
 
+  /** The newest clips of every workspace, for quick paste. */
+  recentClips(limit) {
+    return this.db.prepare(`
+      SELECT * FROM clips WHERE deleted_at IS NULL AND is_archived = 0
+       ORDER BY created_at DESC, id DESC LIMIT ?
+    `).all(limit).map(hydrate);
+  }
+
   getClipById(id) {
     const row = this.db.prepare("SELECT * FROM clips WHERE id = ?").get(id);
     return row ? hydrate(row) : null;
@@ -433,7 +448,7 @@ class ClipDatabase {
 
   // ── Search ─────────────────────────────────────────────────────────────────
   /**
-   * Full-text search, best matches first, at most SEARCH_LIMIT_MAX of them.
+   * Full-text search, best matches first, at most `limit` of them.
    *
    * A broad query -- "t", "the" -- matches most of the history, and ranking
    * means scoring every match: a second per keystroke at 30,000 clips. So
@@ -444,6 +459,7 @@ class ClipDatabase {
   searchClips(opts) {
     const raw = opts.query.trim();
     if (!raw) return [];
+    const { limit = SEARCH_LIMIT_MAX } = opts;
     const { sql, params } = this.clipWhere({ ...opts, filter: "all" });
 
     try {
@@ -465,11 +481,11 @@ class ClipDatabase {
          LIMIT ?
       `);
       const from = oldest ? oldest.rowid : 0;
-      const rows = ranked.all(match, from, ...params, SEARCH_LIMIT_MAX);
+      const rows = ranked.all(match, from, ...params, limit);
       // The newest matches may mostly be in Trash or another workspace. If
       // the filters left too few, rank everything after all.
-      const all = from > 0 && rows.length < SEARCH_LIMIT_MAX
-        ? ranked.all(match, 0, ...params, SEARCH_LIMIT_MAX) : rows;
+      const all = from > 0 && rows.length < limit
+        ? ranked.all(match, 0, ...params, limit) : rows;
       return all.map(hydrate);
     } catch (err) {
       // A bare LIKE fallback, because fts5 MATCH throws on malformed queries
@@ -482,7 +498,7 @@ class ClipDatabase {
            AND (c.content LIKE ? OR c.title LIKE ? OR c.tags LIKE ?)
          ORDER BY c.created_at DESC
          LIMIT ?
-      `).all(...params, like, like, like, SEARCH_LIMIT_MAX).map(hydrate);
+      `).all(...params, like, like, like, limit).map(hydrate);
     }
   }
 
