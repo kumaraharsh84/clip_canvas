@@ -21,6 +21,9 @@
  * @param {function} host.workspaceId      () => id of the active workspace
  * @param {function} host.setWorkspace     (id) => void
  * @param {function} host.copyBack         (id) => put that clip on the clipboard
+ * @param {function} host.readImage        async (id) => read that image's text (ocr.js), store it,
+ *                                         and answer the clip
+ * @param {function} host.copyImageText    (id) => put that text on the clipboard
  * @param {function} host.clipsDeleted     () => void, after clips were moved to Trash
  * @param {function} host.settingsState    () => everything the Settings window shows
  * @param {function} host.setHotkey        (which, accelerator) => { ok, hotkey?, error?, warning?, state };
@@ -58,6 +61,8 @@ function ipcHandlers(host) {
     "clips:delete": (ids) => { db.deleteClips(ids); host.clipsDeleted(); },
     "clips:restore": (ids) => db.restoreClips(ids),
     "clips:copyBack": (id) => host.copyBack(id),
+    "clips:readImage": (id) => host.readImage(id),
+    "clips:copyImageText": (id) => host.copyImageText(id),
     "clips:trashSummary": () => db.getTrashSummary(scoped()),
     "clips:emptyTrash": () => db.emptyTrash(scoped()),
     "clips:forgetRecent": () => host.forgetRecent(),

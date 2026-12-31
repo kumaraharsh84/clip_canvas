@@ -89,7 +89,7 @@ class QuickPaste {
       id: c.id,
       type: c.type,
       title: c.title,
-      text: (c.content || "").slice(0, TEXT_MAX * 4).replace(/\s+/g, " ").trim().slice(0, TEXT_MAX),
+      text: (c.content || c.image_text || "").slice(0, TEXT_MAX * 4).replace(/\s+/g, " ").trim().slice(0, TEXT_MAX),
       image: c.type === "image" ? c.thumbnail_path || c.asset_path : null,
       created_at: c.created_at,
       is_starred: c.is_starred,

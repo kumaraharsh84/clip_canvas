@@ -78,6 +78,7 @@ const ok = (name, cond, detail) => {
 const info = (s) => console.log("       " + s);
 
 const settingsCalls = [];
+let reading = ""; // what readImage finds in a picture
 
 /**
  * The app's channels, answered from `db`, with stand-ins for everything that
@@ -125,6 +126,14 @@ function registerIpc(db, workspaceId, storageDir) {
     workspaceId: () => workspaceId,
     setWorkspace() {},
     copyBack() {},
+    // Windows' recognition itself: verify-ocr.js.
+    readImage: async (id) => {
+      settingsCalls.push("read " + id);
+      await new Promise((r) => setTimeout(r, 250));
+      if (reading instanceof Error) throw reading;
+      return db.updateClip(id, { image_text: reading });
+    },
+    copyImageText: (id) => { settingsCalls.push("copy text " + id); },
     clipsDeleted() {},
     settingsState,
     setHotkey: (which, acc) => {
@@ -906,7 +915,63 @@ app.whenReady().then(async () => {
       await run(`window.__tc.select(null)`);
     }
 
-    // ── 3e. Copies left out on purpose, and clips forgotten ───────────────
+    // ── 3e. The text in an image ──────────────────────────────────────────
+    console.log("\n-- the text in an image --");
+    {
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const image = db.db.prepare(`SELECT * FROM clips WHERE type = 'image' AND asset_path IS NOT NULL AND workspace_id = ?
+        AND deleted_at IS NULL AND is_archived = 0 AND image_text IS NULL ORDER BY created_at DESC LIMIT 1`).get(target.id);
+      const see = () => run(`(() => {
+        const $ = (id) => document.getElementById(id), shown = (id) => $(id).offsetParent !== null;
+        return { button: shown("d-read") && $("d-read").textContent, busy: $("d-read").disabled, box: shown("d-words"), text: $("d-words").value,
+                 bar: $("bar").hidden ? "" : $("bar").textContent, open: !$("details").hidden };
+      })()`);
+      const stored = () => db.getClipById(image.id).image_text;
+      await run(REVEAL(image));
+      ok("an image offers to read its text", (await see()).button === "Get text" && !(await see()).box);
+      reading = new Error("Windows could not read this picture.");
+      await run(`document.getElementById("d-read").click()`);
+      await wait(100);
+      const busy = await see();
+      await wait(500);
+      const failed = await see();
+      ok("it shows that it is at work", busy.busy && busy.button === "Reading…", JSON.stringify(busy));
+      ok("when that fails it says why, and can be tried again", /could not read/.test(failed.bar) && failed.button === "Get text" && !failed.busy, failed.bar);
+      reading = "";
+      await run(`document.getElementById("d-read").click()`);
+      await wait(600);
+      ok("a picture without text is said to have none", /no text/.test((await see()).bar) && !(await see()).box);
+      reading = "gate B12\n    boarding 18:40";
+      await run(`document.getElementById("d-read").click()`);
+      await wait(600);
+      const read = await see();
+      ok("the text appears under the picture, as it was laid out, and is kept", read.box && read.text === reading && !read.button && !read.bar && stored() === reading, JSON.stringify(read.text));
+      await shot("image-text");
+      await run(`document.getElementById("d-copy-text").click()`);
+      await wait(200);
+      ok("Copy text copies it", settingsCalls.includes("copy text " + image.id));
+      await run(`(() => { const w = document.getElementById("d-words"); w.focus(); w.setSelectionRange(8, 8); })()`);
+      win.webContents.sendInputEvent({ type: "char", keyCode: "!" });
+      await wait(150);
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Delete" });
+      win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Delete" });
+      await wait(150);
+      win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Escape" });
+      win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Escape" });
+      await wait(400);
+      ok("it can be corrected, and Esc keeps the correction", stored() === "gate B12!    boarding 18:40" && !db.getClipById(image.id).deleted_at && !(await see()).open, JSON.stringify(stored()));
+      await run(`(() => { const s = document.getElementById("search"); s.focus(); s.value = "B12! boarding"; s.dispatchEvent(new Event("input")); })()`);
+      await wait(500);
+      const hit = await run(`document.querySelector(".result").textContent`);
+      ok("and search finds the image by it", /boarding 18:40/.test(hit), hit.replace(/\s+/g, " ").trim());
+      await run(`(() => { const s = document.getElementById("search"); s.value = ""; s.dispatchEvent(new Event("input")); s.blur(); })()`);
+      const text = db.db.prepare("SELECT * FROM clips WHERE type = 'text' AND workspace_id = ? AND deleted_at IS NULL AND is_archived = 0 ORDER BY created_at DESC LIMIT 1").get(target.id);
+      await run(REVEAL(text));
+      ok("a text has no such button", !(await see()).button && !(await see()).box);
+      await run(`window.__tc.select(null)`);
+    }
+
+    // ── 3f. Copies left out on purpose, and clips forgotten ───────────────
     console.log("\n-- not saved, and forgotten --");
     {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -1068,6 +1133,7 @@ app.whenReady().then(async () => {
 
   // ── The Settings window ────────────────────────────────────────────────
   console.log("\n-- settings window --");
+  settingsCalls.length = 0;
   try {
     const sw = new BrowserWindow({
       width: 580, height: 720, show: KEEP_OPEN,

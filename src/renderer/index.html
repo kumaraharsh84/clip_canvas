@@ -80,6 +80,7 @@
     <input id="d-title" placeholder="Untitled clip">
     <div class="details-actions">
       <button id="d-copy">Copy back</button>
+      <button id="d-read" title="Read the text in this image">Get text</button>
       <button id="d-star">Star</button>
       <button id="d-pin">Pin</button>
       <button id="d-archive">Archive</button>
@@ -87,6 +88,10 @@
       <button id="d-restore" hidden>Restore</button>
     </div>
     <div id="d-bodywrap"></div>
+    <div id="d-text">
+      <textarea id="d-words" aria-label="Text in the image" spellcheck="false"></textarea>
+      <button id="d-copy-text">Copy text</button>
+    </div>
     <div id="d-meta" class="meta"></div>
   </aside>
 

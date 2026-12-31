@@ -39,6 +39,7 @@
     dBody: $("d-bodywrap"), dMeta: $("d-meta"), dClose: $("d-close"), dCopies: $("d-copies"),
     dCopy: $("d-copy"), dStar: $("d-star"), dPin: $("d-pin"),
     dArchive: $("d-archive"), dDelete: $("d-delete"), dRestore: $("d-restore"),
+    dRead: $("d-read"), dText: $("d-text"), dWords: $("d-words"), dCopyText: $("d-copy-text"),
     ask: $("ask"), askTitle: $("ask-title"), askWhy: $("ask-why"),
   };
 
@@ -296,6 +297,10 @@
       (clip.tags.length ? " · " + clip.tags.join(", ") : "") +
       (trashed ? " · in Trash" : "");
 
+    el.dRead.hidden = clip.type !== "image" || !!clip.image_text;
+    el.dText.hidden = !clip.image_text;
+    el.dWords.value = clip.image_text || "";
+
     if (clip.type === "image") {
       const img = document.createElement("img");
       img.alt = "clip " + clip.id;
@@ -308,12 +313,34 @@
     }
   }
 
-  async function patchSelected(patch) {
+  function patchSelected(patch) {
+    return changeSelected((id) => api.clips.update(id, patch));
+  }
+
+  /** `change` answers the clip as it then is. */
+  async function changeSelected(change) {
     const clip = selected;
     if (!clip) return;
-    Object.assign(clip, await api.clips.update(clip.id, patch));
+    Object.assign(clip, await change(clip.id));
     if (clip === selected) onSelect(clip, selectedNode); // another may be selected by now
     refreshSoon();
+  }
+
+  /** Read the text in the open image. The button shows it is at work, and cannot start it twice. */
+  async function readImage() {
+    const clip = selected;
+    el.bar.hidden = true; // what the last try said
+    el.dRead.disabled = true;
+    el.dRead.textContent = "Reading…";
+    try {
+      await changeSelected(api.clips.readImage);
+      if (!clip.image_text) showBar("There is no text in this image.", [], 5000);
+    } catch (err) {
+      showBar(err.message, [], 10000);
+    } finally {
+      el.dRead.disabled = false;
+      el.dRead.textContent = "Get text";
+    }
   }
 
   function deselect() {
@@ -541,6 +568,13 @@
       flash(el.dCopy, "Copied");
     });
 
+    el.dRead.addEventListener("click", readImage);
+    el.dWords.addEventListener("change", () => patchSelected({ image_text: el.dWords.value }));
+    el.dCopyText.addEventListener("click", async () => {
+      await api.clips.copyImageText(selected.id);
+      flash(el.dCopyText, "Copied");
+    });
+
     el.dDelete.addEventListener("click", deleteSelected);
 
     el.dRestore.addEventListener("click", restoreSelected);
@@ -570,7 +604,7 @@
       if (e.key === "Escape") {
         if (!el.results.hidden) { closeResults(); return; }
         if (marks.length || !el.details.hidden) {
-          el.dTitle.blur(); // saves a name being typed
+          document.activeElement.blur(); // saves what is being typed
           deselect();
           return;
         }
@@ -625,8 +659,8 @@
   }
 
   function oneLine(c) {
-    if (c.type === "image") return c.title || "(image)";
-    return (c.content || "").replace(/\s+/g, " ").trim().slice(0, 160) || "(empty)";
+    const text = (c.content || c.image_text || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    return (c.type === "image" ? [c.title, text].filter(Boolean).join(" · ") : text) || "(empty)";
   }
 
   function fmtBytes(n) {

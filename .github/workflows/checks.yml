@@ -67,3 +67,9 @@ jobs:
 
       - name: The app, end to end
         run: npm run verify:app -- --synthetic
+
+      - name: Quick paste
+        run: npm run verify:quick
+
+      - name: The text in a picture
+        run: npm run verify:ocr

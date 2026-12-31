@@ -41,6 +41,7 @@ const hotkeys = require("./hotkey");
 const { Shortcut } = require("./shortcut");
 const { QuickPaste } = require("./quickpaste");
 const { loadPaste } = require("./paste");
+const { readText } = require("./ocr");
 const { ipcHandlers, recoveryHandlers, quickHandlers, registerIpc: registerHandlers } = require("./ipc");
 const pkg = require("../../package.json");
 
@@ -393,8 +394,7 @@ function recoveryKeySaved() {
 /** Marked private, so that neither ClipCanvas nor Windows' own history keeps it. */
 async function copyRecoveryKey() {
   const text = new Blob([vault.recoveryKey], { type: "text/plain" });
-  const write = () => clipboard.write([new ClipboardItem({ "text/plain": text, ...PRIVATE_COPY })]);
-  if (watcher) await watcher.ownWrite(write); else await write();
+  await ownCopy(() => clipboard.write([new ClipboardItem({ "text/plain": text, ...PRIVATE_COPY })]));
 }
 
 async function saveRecoveryKey() {
@@ -612,6 +612,8 @@ function registerIpc() {
     workspaceId: () => activeWorkspaceId,
     setWorkspace: (id) => { activeWorkspaceId = id; },
     copyBack,
+    readImage,
+    copyImageText: (id) => ownCopy(() => clipboard.writeText(db.getClipById(id).image_text || "")),
     clipsDeleted: () => { if (watcher) watcher.clipsDeleted(); },
     settingsState,
     setHotkey: (which, acc) => hotkeyChanged(shortcuts[which].set(acc)),
@@ -644,16 +646,32 @@ function hotkeyChanged(result) {
   return { ...result, state: settingsState() };
 }
 
+/** Read the text in an image and keep it with the clip. "" when there is none. */
+async function readImage(id) {
+  const clip = db.getClipById(id);
+  try {
+    return db.updateClip(id, { image_text: await readText(path.join(storageDir, clip.asset_path)) });
+  } catch (err) {
+    if (err.cause) log.error("reading an image:", err.cause);
+    throw err;
+  }
+}
+
 /**
- * Put a clip back on the clipboard. The write goes through the watcher
- * (ownWrite), so that it is not captured as a new clip -- copying back would
- * otherwise duplicate the clip every time.
+ * Write to the clipboard through the watcher (ownWrite), so that it is not
+ * captured as a new clip -- copying back would otherwise duplicate the clip
+ * every time.
  */
+async function ownCopy(write) {
+  if (watcher) await watcher.ownWrite(write); else await write();
+}
+
+/** Put a clip back on the clipboard. */
 async function copyBack(id) {
   const clip = db.getClipById(id);
   if (!clip) throw new Error("clip not found");
 
-  const write = async () => {
+  await ownCopy(async () => {
     if (clip.type === "image" && clip.asset_path) {
       let png;
       try {
@@ -665,6 +683,5 @@ async function copyBack(id) {
     } else {
       await clipboard.writeText(clip.content || "");
     }
-  };
-  if (watcher) await watcher.ownWrite(write); else await write();
+  });
 }
