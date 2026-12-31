@@ -61,9 +61,9 @@ const api = {
   },
   settings: {
     get: () => safeInvoke("settings:get"),
-    setHotkey: (accelerator) => safeInvoke("settings:setHotkey", accelerator),
-    resetHotkey: () => safeInvoke("settings:resetHotkey"),
-    suspendHotkey: (on) => safeInvoke("settings:suspendHotkey", on),
+    setHotkey: (which, accelerator) => safeInvoke("settings:setHotkey", { which, accelerator }),
+    resetHotkey: (which) => safeInvoke("settings:resetHotkey", which),
+    suspendHotkeys: (on) => safeInvoke("settings:suspendHotkeys", on),
     setAutoStart: (on) => safeInvoke("settings:setAutoStart", on),
     setSkipSecrets: (on) => safeInvoke("settings:setSkipSecrets", on),
     setNeverFrom: (names) => safeInvoke("settings:setNeverFrom", names),

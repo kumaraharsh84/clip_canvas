@@ -23,9 +23,10 @@
  * @param {function} host.copyBack         (id) => put that clip on the clipboard
  * @param {function} host.clipsDeleted     () => void, after clips were moved to Trash
  * @param {function} host.settingsState    () => everything the Settings window shows
- * @param {function} host.setHotkey        (accelerator) => { ok, hotkey?, error?, warning?, state }
- * @param {function} host.resetHotkey      () => { ok, hotkey, state }
- * @param {function} host.suspendHotkey    (on) => void
+ * @param {function} host.setHotkey        (which, accelerator) => { ok, hotkey?, error?, warning?, state };
+ *                                         `which` is "open" or "quick"
+ * @param {function} host.resetHotkey      (which) => { ok, hotkey, state }
+ * @param {function} host.suspendHotkeys   (on) => void
  * @param {function} host.setAutoStart     (on) => void
  * @param {function} host.setSkipSecrets   (on) => void
  * @param {function} host.setNeverFrom     (names) => void, the whole list of programs
@@ -69,9 +70,9 @@ function ipcHandlers(host) {
     "capture:getState": () => host.captureState(),
     "capture:setPaused": (paused) => { host.setPaused(paused); return host.captureState(); },
     "settings:get": () => host.settingsState(),
-    "settings:setHotkey": (accelerator) => host.setHotkey(accelerator),
-    "settings:resetHotkey": () => host.resetHotkey(),
-    "settings:suspendHotkey": (on) => host.suspendHotkey(on),
+    "settings:setHotkey": ({ which, accelerator }) => host.setHotkey(which, accelerator),
+    "settings:resetHotkey": (which) => host.resetHotkey(which),
+    "settings:suspendHotkeys": (on) => host.suspendHotkeys(on),
     "settings:setAutoStart": (on) => { host.setAutoStart(on); return host.settingsState(); },
     "settings:setSkipSecrets": (on) => { host.setSkipSecrets(on); return host.settingsState(); },
     "settings:setNeverFrom": (names) => { host.setNeverFrom(names); return host.settingsState(); },
@@ -110,6 +111,18 @@ function recoveryHandlers(host) {
 }
 
 /**
+ * The channels of the quick paste window (preload-quick.js).
+ * @param {function} host.quick  () => QuickPaste (quickpaste.js)
+ */
+function quickHandlers(host) {
+  return {
+    "quick:list": (query) => host.quick().list(query),
+    "quick:pick": (id) => host.quick().pick(id),
+    "quick:close": () => host.quick().close(),
+  };
+}
+
+/**
  * Register a table of handlers. Every handler answers with the envelope
  * preload.safeInvoke unwraps, and a throw becomes { success: false } rather
  * than an unhandled rejection that leaves the window waiting forever.
@@ -128,4 +141,4 @@ function registerIpc(ipcMain, table, onError = () => {}) {
   }
 }
 
-module.exports = { ipcHandlers, recoveryHandlers, registerIpc };
+module.exports = { ipcHandlers, recoveryHandlers, quickHandlers, registerIpc };

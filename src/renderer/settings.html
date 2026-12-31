@@ -16,16 +16,25 @@
   </header>
 
   <section aria-labelledby="h-shortcut">
-    <h2 id="h-shortcut">Shortcut</h2>
+    <h2 id="h-shortcut">Shortcuts</h2>
     <div class="row">
       <span class="text">
         <span class="name">Open or hide ClipCanvas</span>
         <span class="hint">Works from any app. Click the keys, then press a new combination.</span>
       </span>
-      <button id="hotkey" class="keys" aria-describedby="hotkey-msg" title="Change the shortcut"></button>
+      <button id="open-keys" class="keys" aria-describedby="open-msg" title="Change the shortcut"></button>
     </div>
-    <p id="hotkey-msg" class="msg" role="status"></p>
-    <p class="row-actions"><button id="hotkey-reset" class="link" hidden></button></p>
+    <p id="open-msg" class="msg" role="status"></p>
+    <p class="row-actions"><button id="open-reset" class="link" hidden></button></p>
+    <div class="row">
+      <span class="text">
+        <span class="name">Quick paste</span>
+        <span class="hint">Opens your newest clips over any app. Type to find one; Enter pastes it there.</span>
+      </span>
+      <button id="quick-keys" class="keys" aria-describedby="quick-msg" title="Change the shortcut"></button>
+    </div>
+    <p id="quick-msg" class="msg" role="status"></p>
+    <p class="row-actions"><button id="quick-reset" class="link" hidden></button></p>
   </section>
 
   <section aria-labelledby="h-capture">

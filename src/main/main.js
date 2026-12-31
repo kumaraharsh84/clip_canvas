@@ -4,7 +4,8 @@
 // How the app behaves:
 //   - it starts as a tray utility; the window may start hidden
 //   - a global shortcut toggles the window (Win+Alt+V unless changed in
-//     Settings, or taken; see hotkey.js for why it is not Ctrl+Shift+V)
+//     Settings, or taken; see hotkey.js for why it is not Ctrl+Shift+V), and
+//     another opens quick paste (quickpaste.js)
 //   - closing the window hides it, it never quits the app
 //   - every IPC handler answers { success, data } / { success, error }
 //
@@ -22,7 +23,7 @@
 
 const {
   app, BrowserWindow, Tray, Menu, globalShortcut, clipboard, ClipboardItem, nativeImage,
-  ipcMain, shell, protocol, screen, dialog,
+  ipcMain, shell, protocol, screen, dialog, Notification,
 } = require("electron");
 const path = require("path");
 const fs = require("fs");
@@ -37,7 +38,10 @@ const { storeImage, ThumbnailBackfill } = require("./images");
 const { Settings } = require("./settings");
 const log = require("./log");
 const hotkeys = require("./hotkey");
-const { ipcHandlers, recoveryHandlers, registerIpc: registerHandlers } = require("./ipc");
+const { Shortcut } = require("./shortcut");
+const { QuickPaste } = require("./quickpaste");
+const { loadPaste } = require("./paste");
+const { ipcHandlers, recoveryHandlers, quickHandlers, registerIpc: registerHandlers } = require("./ipc");
 const pkg = require("../../package.json");
 
 const IS_DEV = process.argv.includes("--dev");
@@ -56,9 +60,8 @@ let lastSkipped = null;   // { at, why }: the newest copy left out on purpose
 let settingsWin = null;
 let recoveryWin = null;
 let recoveryOffered = false; // its window was opened by itself, once per run
-let hotkeyActive = null;     // the registered global shortcut, canonical form
-let hotkeyNote = null;       // why the active shortcut is not the expected one
-let hotkeySuspended = false; // unregistered while Settings records a new one
+let shortcuts = null;        // { open, quick }: the global shortcuts (shortcut.js)
+let quick = null;            // the quick paste window (quickpaste.js)
 let activeWorkspaceId = null;
 
 // A custom scheme must be registered as privileged BEFORE app ready. The
@@ -127,7 +130,12 @@ function run(database) {
   registerIpc();
   createWindow();
 
-  chooseHotkey(settings.get("hotkey"));
+  quick = new QuickPaste({
+    electron: { BrowserWindow, screen, Notification }, webPreferences: WEB_PREFERENCES,
+    db, paste: loadPaste(), copyBack,
+    onWindow: (w) => logRendererErrors(w.webContents, "quick paste"),
+  });
+  startShortcuts();
   createTray();
   startClipboardWatcher();
   thumbs = new ThumbnailBackfill({
@@ -219,7 +227,7 @@ function openSettings() {
   settingsWin.loadFile(path.join(__dirname, "..", "renderer", "settings.html"));
   settingsWin.once("ready-to-show", () => settingsWin.show());
   // Closed mid-recording: the old shortcut must come back.
-  settingsWin.on("closed", () => { settingsWin = null; resumeHotkey(); });
+  settingsWin.on("closed", () => { settingsWin = null; suspendHotkeys(false); });
   logRendererErrors(settingsWin.webContents, "settings");
 }
 
@@ -263,6 +271,8 @@ function createTray() {
 function updateTray() {
   if (!tray) return;
   const paused = !!settings.get("capturePaused");
+  // A shortcut is shown beside its item, not registered by the menu.
+  const shown = (s) => (s.active ? { accelerator: s.active, registerAccelerator: false } : {});
   tray.setToolTip(captureError ? "ClipCanvas — cannot save what you copy (see the log)"
     : paused ? "ClipCanvas — capture paused" : "ClipCanvas");
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -270,9 +280,8 @@ function updateTray() {
       ? [{ label: "Capture is failing — open the log", click: () => shell.openPath(log.file) },
          { type: "separator" }]
       : []),
-    // The shortcut is shown beside the item, not registered by the menu.
-    { label: "Open ClipCanvas", click: showPanel,
-      ...(hotkeyActive ? { accelerator: hotkeyActive, registerAccelerator: false } : {}) },
+    { label: "Open ClipCanvas", click: showPanel, ...shown(shortcuts.open) },
+    { label: "Quick paste", click: () => quick.toggle(), ...shown(shortcuts.quick) },
     { label: "Settings…", click: openSettings },
     { type: "separator" },
     { label: "Pause capture", type: "checkbox", checked: paused, click: (item) => setPaused(item.checked) },
@@ -449,70 +458,27 @@ function registerRecoveryIpc() {
   registerHandlers(ipcMain, table, (channel, err) => log.error(`IPC "${channel}":`, err));
 }
 
-// ── Global shortcut ──────────────────────────────────────────────────────────
-/**
- * Make `acc` the global shortcut. The new one is registered before the old
- * one is let go, so a shortcut another app already owns leaves the old one
- * working. @returns hotkeys.check()'s result, or an error from registering.
- */
-function applyHotkey(acc) {
-  const c = hotkeys.check(acc);
-  if (!c.ok) { resumeHotkey(); return c; }
-  if (c.hotkey === hotkeyActive) { resumeHotkey(); return c; }
-
-  let registered = false;
-  try {
-    registered = globalShortcut.register(c.hotkey, togglePanel);
-  } catch (err) {
-    log.error("global shortcut rejected:", c.hotkey, err.message);
-  }
-  if (!registered) {
-    resumeHotkey();
-    return { ok: false, error: `${hotkeys.display(c.hotkey)} is already used by another app. Pick another.` };
-  }
-  if (hotkeyActive && !hotkeySuspended) globalShortcut.unregister(hotkeyActive);
-  hotkeySuspended = false;
-  hotkeyActive = c.hotkey;
-  log.info("global shortcut:", c.hotkey);
-  return c;
+// ── Global shortcuts ─────────────────────────────────────────────────────────
+function startShortcuts() {
+  const make = (o) => new Shortcut({ globalShortcut, settings, ...o });
+  shortcuts = {
+    open: make({ key: "hotkey", defaults: hotkeys.DEFAULT_HOTKEYS, does: "opens ClipCanvas", run: togglePanel }),
+    quick: make({ key: "quickHotkey", defaults: hotkeys.QUICK_HOTKEYS, does: "opens quick paste", run: () => quick.toggle() }),
+  };
+  const { open, quick: paste } = shortcuts;
+  open.others = [paste];
+  paste.others = [open];
+  for (const s of [open, paste]) s.start();
 }
 
-/**
- * Register the saved shortcut, or the first default that is free, and keep
- * the note that explains a substitute (hotkey.choose).
- */
-function chooseHotkey(saved) {
-  const c = hotkeys.choose(saved || null, (acc) => applyHotkey(acc).ok);
-  hotkeyNote = c.note;
-  if (c.note) log.warn("global shortcut:", c.note);
-}
-
-/**
- * While Settings records a new shortcut, the current one is unregistered --
- * otherwise pressing it (to keep it, say) would toggle the window instead of
- * reaching the recorder.
- */
-function suspendHotkey() {
-  if (!hotkeyActive || hotkeySuspended) return;
-  globalShortcut.unregister(hotkeyActive);
-  hotkeySuspended = true;
-}
-
-function resumeHotkey() {
-  if (!hotkeySuspended) return;
-  hotkeySuspended = false;
-  let ok = false;
-  try { ok = globalShortcut.register(hotkeyActive, togglePanel); } catch (_) {}
-  if (!ok) log.warn("could not re-register the global shortcut", hotkeyActive);
+function suspendHotkeys(on) {
+  for (const s of Object.values(shortcuts)) if (on) s.suspend(); else s.resume();
 }
 
 /** Everything the Settings window shows. */
 function settingsState() {
   return {
-    hotkey: hotkeyActive,                       // null: none could be registered
-    hotkeySaved: settings.get("hotkey") || null, // null: using the defaults
-    hotkeyDefault: hotkeys.DEFAULT_HOTKEY,
-    hotkeyNote,
+    shortcuts: { open: shortcuts.open.state(), quick: shortcuts.quick.state() },
     autoStart: !!settings.get("autoStart"),
     dev: IS_DEV,
     capture: captureState(),
@@ -648,26 +614,9 @@ function registerIpc() {
     copyBack,
     clipsDeleted: () => { if (watcher) watcher.clipsDeleted(); },
     settingsState,
-    setHotkey: (acc) => {
-      const r = applyHotkey(acc);
-      if (r.ok) {
-        // Choosing the default is the same as not choosing: it stays unsaved,
-        // so the fallbacks still apply if it is ever taken.
-        settings.set("hotkey", r.hotkey === hotkeys.DEFAULT_HOTKEY ? undefined : r.hotkey);
-        hotkeyNote = null;
-        updateTray();
-        broadcast("settings:changed", settingsState());
-      }
-      return { ...r, state: settingsState() };
-    },
-    resetHotkey: () => {
-      settings.set("hotkey", undefined);
-      chooseHotkey(null);
-      updateTray();
-      broadcast("settings:changed", settingsState());
-      return { ok: !!hotkeyActive, hotkey: hotkeyActive, state: settingsState() };
-    },
-    suspendHotkey: (on) => (on ? suspendHotkey() : resumeHotkey()),
+    setHotkey: (which, acc) => hotkeyChanged(shortcuts[which].set(acc)),
+    resetHotkey: (which) => hotkeyChanged(shortcuts[which].reset()),
+    suspendHotkeys,
     setAutoStart,
     setSkipSecrets,
     setNeverFrom,
@@ -683,7 +632,16 @@ function registerIpc() {
     openStorage: () => shell.openPath(storageDir),
     hideWindow: () => win.hide(),
   });
-  registerHandlers(ipcMain, table, (channel, err) => log.error(`IPC "${channel}":`, err));
+  registerHandlers(ipcMain, { ...table, ...quickHandlers({ quick: () => quick }) },
+    (channel, err) => log.error(`IPC "${channel}":`, err));
+}
+
+/** The tray and Settings show the shortcuts. Recording one had suspended both. */
+function hotkeyChanged(result) {
+  suspendHotkeys(false);
+  updateTray();
+  broadcast("settings:changed", settingsState());
+  return { ...result, state: settingsState() };
 }
 
 /**

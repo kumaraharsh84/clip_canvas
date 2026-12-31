@@ -105,6 +105,8 @@ button.link:hover { text-decoration: underline; }
 .msg.warn { color: var(--warn); }
 .msg.error { color: var(--danger); }
 .row-actions { margin: -2px 0 10px; }
+.row-actions:has([hidden]) { display: none; }
+.row-actions + .row, .msg:empty + .row { border-top: 1px solid #1c252f; }
 
 /* ── Switches ───────────────────────────────────────────────────────────────── */
 label.toggle { cursor: pointer; }

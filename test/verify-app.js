@@ -34,6 +34,7 @@ const os = require("os");
 const { ClipDatabase } = require("../src/main/db");
 const { registerAssetScheme, handleAssetProtocol } = require("../src/main/assetProtocol");
 const hotkeys = require("../src/main/hotkey");
+const { Shortcut } = require("../src/main/shortcut");
 const { ipcHandlers, recoveryHandlers, registerIpc: registerHandlers } = require("../src/main/ipc");
 const { newSecret, databaseKey, recoveryKey } = require("../src/main/dbkey");
 const { liveCopy } = require("./live-copy");
@@ -91,16 +92,26 @@ function registerIpc(db, workspaceId, storageDir) {
   };
   view.emptyTrash = (o) => db.getTrashSummary(o);
 
-  // The Settings window. setHotkey runs the app's real rules (hotkey.js) but
-  // registers nothing: this harness must not take a shortcut from the desktop.
-  let hotkey = hotkeys.DEFAULT_HOTKEY;
-  let saved = null;
+  // The Settings window. The shortcuts are the app's own (shortcut.js) but for
+  // registering them: this harness must not take one from the desktop.
+  const chosen = {};
+  const shortcut = (key, defaults, does) => new Shortcut({
+    globalShortcut: { register: () => true, unregister() {} },
+    settings: { get: (k) => chosen[k], set: (k, v) => { chosen[k] = v; } }, key, defaults, does, run() {},
+  });
+  const shortcuts = {
+    open: shortcut("hotkey", hotkeys.DEFAULT_HOTKEYS, "opens ClipCanvas"),
+    quick: shortcut("quickHotkey", hotkeys.QUICK_HOTKEYS, "opens quick paste"),
+  };
+  shortcuts.open.others = [shortcuts.quick];
+  shortcuts.quick.others = [shortcuts.open];
+  for (const s of Object.values(shortcuts)) s.start();
   let autoStart = true;
   let paused = false;
   let skipSecrets = true;
   let neverFrom = ["KeePass.exe"];
   const settingsState = () => ({
-    hotkey, hotkeySaved: saved, hotkeyDefault: hotkeys.DEFAULT_HOTKEY, hotkeyNote: null, autoStart, dev: false,
+    shortcuts: { open: shortcuts.open.state(), quick: shortcuts.quick.state() }, autoStart, dev: false,
     capture: { paused, error: false, skipped: null },
     skipSecrets, neverFrom, recentPrograms: ["chrome.exe", "keepass.exe"], knowsPrograms: true, forgetMinutes: 10,
     encryption: { on: true, possible: true, keySaved: false },
@@ -116,19 +127,15 @@ function registerIpc(db, workspaceId, storageDir) {
     copyBack() {},
     clipsDeleted() {},
     settingsState,
-    setHotkey: (acc) => {
+    setHotkey: (which, acc) => {
       settingsCalls.push(acc);
-      const r = hotkeys.check(acc);
-      if (r.ok) { hotkey = r.hotkey; saved = r.hotkey === hotkeys.DEFAULT_HOTKEY ? null : r.hotkey; }
-      return { ...r, state: settingsState() };
+      return { ...shortcuts[which].set(acc), state: settingsState() };
     },
-    resetHotkey: () => {
+    resetHotkey: (which) => {
       settingsCalls.push("reset");
-      hotkey = hotkeys.DEFAULT_HOTKEY;
-      saved = null;
-      return { ok: true, hotkey, state: settingsState() };
+      return { ...shortcuts[which].reset(), state: settingsState() };
     },
-    suspendHotkey: (on) => { settingsCalls.push(on ? "suspend" : "resume"); },
+    suspendHotkeys: (on) => { settingsCalls.push(on ? "suspend" : "resume"); },
     setAutoStart: (on) => { autoStart = !!on; },
     setSkipSecrets: (on) => { skipSecrets = on; },
     setNeverFrom: (names) => { neverFrom = programList(names); },
@@ -358,9 +365,9 @@ const CLIP = `(async () => {
 // try a reserved one, cancel one.
 const SETTINGS = `(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  for (let w = 0; w < 5000 && !document.querySelector("#hotkey kbd"); w += 100) await sleep(100);
-  const caps = () => [...document.querySelectorAll("#hotkey kbd")].map((k) => k.textContent).join(" + ");
-  const msg = () => ({ text: document.getElementById("hotkey-msg").textContent, cls: document.getElementById("hotkey-msg").className });
+  for (let w = 0; w < 5000 && !document.querySelector("#open-keys kbd"); w += 100) await sleep(100);
+  const caps = () => [...document.querySelectorAll("#open-keys kbd")].map((k) => k.textContent).join(" + ");
+  const msg = () => ({ text: document.getElementById("open-msg").textContent, cls: document.getElementById("open-msg").className });
   const press = (code, key, mods = {}) =>
     document.dispatchEvent(new KeyboardEvent("keydown", { code, key, bubbles: true, cancelable: true, ...mods }));
   const out = {
@@ -372,31 +379,31 @@ const SETTINGS = `(async () => {
     logo: (document.querySelector(".about-logo") || {}).naturalWidth || 0,
   };
 
-  document.getElementById("hotkey").click();
+  document.getElementById("open-keys").click();
   await sleep(150);
-  out.recording = document.getElementById("hotkey").classList.contains("recording");
+  out.recording = document.getElementById("open-keys").classList.contains("recording");
   press("ControlLeft", "Control", { ctrlKey: true });
   press("AltLeft", "Alt", { ctrlKey: true, altKey: true });
-  out.held = document.getElementById("hotkey").textContent;
+  out.held = document.getElementById("open-keys").textContent;
   press("KeyK", "k", { ctrlKey: true, altKey: true });
   await sleep(300);
-  out.saved = { caps: caps(), msg: msg(), reset: !document.getElementById("hotkey-reset").hidden };
+  out.saved = { caps: caps(), msg: msg(), reset: !document.getElementById("open-reset").hidden };
 
-  document.getElementById("hotkey").click();
+  document.getElementById("open-keys").click();
   await sleep(150);
   press("KeyC", "c", { ctrlKey: true });
   await sleep(300);
   out.reserved = { caps: caps(), msg: msg() };
 
-  document.getElementById("hotkey").click();
+  document.getElementById("open-keys").click();
   await sleep(150);
   press("Escape", "Escape");
   await sleep(250);
-  out.cancelled = { caps: caps(), recording: document.getElementById("hotkey").classList.contains("recording") };
+  out.cancelled = { caps: caps(), recording: document.getElementById("open-keys").classList.contains("recording") };
 
-  document.getElementById("hotkey-reset").click();
+  document.getElementById("open-reset").click();
   await sleep(250);
-  out.reset = { caps: caps(), resetShown: !document.getElementById("hotkey-reset").hidden, msg: msg() };
+  out.reset = { caps: caps(), resetShown: !document.getElementById("open-reset").hidden, msg: msg() };
 
   const chips = () => [...document.querySelectorAll("#never .chip")].map((c) => c.firstChild.textContent).join();
   const recent = document.getElementById("never-recent");
@@ -415,6 +422,22 @@ const SETTINGS = `(async () => {
   secrets.click();
   await sleep(150);
   out.never.secretsOff = !secrets.checked;
+  const quick = () => [...document.querySelectorAll("#quick-keys kbd")].map((k) => k.textContent).join(" + ");
+  out.quick = { shown: quick() };
+  document.getElementById("quick-keys").click();
+  await sleep(100);
+  press("KeyV", "v", { altKey: true, metaKey: true });
+  await sleep(150);
+  out.quick.refused = document.getElementById("quick-msg").textContent;
+  out.quick.kept = quick();
+  document.getElementById("quick-keys").click();
+  await sleep(100);
+  press("KeyJ", "j", { ctrlKey: true, altKey: true });
+  await sleep(150);
+  out.quick.saved = quick() + " / " + document.getElementById("quick-msg").textContent + " / " + caps();
+  document.getElementById("quick-reset").click();
+  await sleep(150);
+  out.quick.reset = quick();
   secrets.click();
   document.getElementById("encryption").click();
   document.getElementById("forget").click();
@@ -1076,6 +1099,9 @@ app.whenReady().then(async () => {
     ok("the global shortcut is suspended while recording, and resumed",
        settingsCalls[0] === "suspend" && settingsCalls.includes("resume") && settingsCalls.includes("Ctrl+Alt+K"),
        settingsCalls.join(", "));
+    ok("quick paste has a shortcut of its own", st.quick.shown === "Win + Alt + C" && st.quick.reset === "Win + Alt + C" &&
+       st.quick.saved === "Ctrl + Alt + J / Saved. Ctrl + Alt + J now opens quick paste. / Win + Alt + V", JSON.stringify(st.quick));
+    ok("which cannot be the one that opens ClipCanvas", /already opens ClipCanvas/.test(st.quick.refused) && st.quick.kept === "Win + Alt + C", st.quick.refused);
     ok("keys and tokens are skipped unless turned off", st.never.secrets && st.never.secretsOff);
     ok("programs copied from are offered, except those already listed",
        st.never.first === "KeePass" && st.never.offered === ",chrome.exe", JSON.stringify(st.never));
@@ -1085,7 +1111,7 @@ app.whenReady().then(async () => {
     ok("says the database is encrypted, that the key is not saved yet, and opens its window",
        /^Encrypted database .*haven't saved the recovery key.* Recovery key…$/.test(st.encryption) && settingsCalls.includes("recovery"), st.encryption);
     if (SHOTS) {
-      await sw.webContents.executeJavaScript("document.getElementById('hotkey-msg').textContent = ''; document.getElementById('hotkey-msg').className = 'msg'");
+      await sw.webContents.executeJavaScript("for (const m of document.querySelectorAll('[id$=-msg][role=status]')) m.textContent = ''");
       fs.mkdirSync(SHOTS, { recursive: true });
       await new Promise((r) => setTimeout(r, 250));
       fs.writeFileSync(path.join(SHOTS, "settings.png"), (await sw.webContents.capturePage()).toPNG());

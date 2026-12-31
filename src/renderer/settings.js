@@ -1,5 +1,5 @@
 // ─── src/renderer/settings.js ────────────────────────────────────────────────
-// The Settings window: the global shortcut, capture, privacy, start-up,
+// The Settings window: the global shortcuts, capture, privacy, start-up,
 // storage, about.
 //
 // Everything is saved as it changes -- there is no Save button to forget.
@@ -9,10 +9,10 @@
 //
 // RECORDING A SHORTCUT
 // Click the key caps, then press the combination. main.js suspends the current
-// global shortcut meanwhile, or pressing it would toggle the canvas window
-// instead of reaching this one. Esc or clicking away cancels. main.js checks
-// the result (hotkey.js) and tries to register it; if another app owns it, the
-// old shortcut stays and the reason is shown here.
+// global shortcuts meanwhile, or pressing one would open its window instead of
+// reaching this one. Esc or clicking away cancels. main.js checks the result
+// (hotkey.js) and tries to register it; if another app owns it, the old
+// shortcut stays and the reason is shown here.
 // ─────────────────────────────────────────────────────────────────────────────
 
 (function () {
@@ -21,10 +21,11 @@
   const api = window.api;
   const $ = (id) => document.getElementById(id);
   let state = null;
-  let recording = false;
+  const SHORTCUTS = { open: "opens ClipCanvas", quick: "opens quick paste" }; // and what each does
+  let recording = null; // the shortcut being recorded, a key of SHORTCUTS
   let swallowKeyup = false;
 
-  init().catch((err) => message(String(err && err.message ? err.message : err), "error"));
+  init().catch((err) => message("open", String(err && err.message ? err.message : err), "error"));
 
   async function init() {
     wire();
@@ -39,7 +40,7 @@
   // ── Drawing ────────────────────────────────────────────────────────────────
   function render(s) {
     state = s;
-    renderHotkey();
+    for (const which of Object.keys(SHORTCUTS)) renderHotkey(which);
     renderCapture();
     renderPrivacy();
     $("autostart").checked = s.autoStart;
@@ -59,15 +60,16 @@
       (s.dev ? " · development run" : "");
   }
 
-  function renderHotkey() {
-    if (!recording) {
-      $("hotkey").replaceChildren(...(state.hotkey ? keycaps(state.hotkey) : [el("span", "none", "No shortcut")]));
+  function renderHotkey(which) {
+    const s = state.shortcuts[which];
+    if (recording !== which) {
+      $(which + "-keys").replaceChildren(...(s.hotkey ? keycaps(s.hotkey) : [el("span", "none", "No shortcut")]));
       // Why the shortcut is not the one expected -- or that there is none.
-      if (state.hotkeyNote) message(state.hotkeyNote, state.hotkey ? "warn" : "error");
+      if (s.note) message(which, s.note, s.hotkey ? "warn" : "error");
     }
-    const reset = $("hotkey-reset");
-    reset.hidden = !state.hotkeySaved;
-    reset.textContent = "Use the default, " + display(state.hotkeyDefault);
+    const reset = $(which + "-reset");
+    reset.hidden = !s.saved;
+    reset.textContent = "Use the default, " + display(s.default);
   }
 
   function renderCapture() {
@@ -125,33 +127,38 @@
   }
 
   // ── Recording a shortcut ───────────────────────────────────────────────────
-  async function startRecording() {
+  async function startRecording(which) {
     if (recording) return;
-    recording = true;
-    await api.settings.suspendHotkey(true);
-    const b = $("hotkey");
+    recording = which;
+    await api.settings.suspendHotkeys(true);
+    const b = $(which + "-keys");
     b.classList.add("recording");
     b.textContent = "Press the new shortcut…";
-    message("Hold Ctrl, Alt or Win and press a key. Esc cancels.", "");
+    message(which, "Hold Ctrl, Alt or Win and press a key. Esc cancels.", "");
   }
 
   async function finishRecording(accelerator) {
     if (!recording) return;
-    recording = false;
-    $("hotkey").classList.remove("recording");
-    $("hotkey").blur();
+    const which = recording;
+    recording = null;
+    $(which + "-keys").classList.remove("recording");
+    $(which + "-keys").blur();
     if (!accelerator) {
-      await api.settings.suspendHotkey(false);
-      message("", "");
-      renderHotkey();
+      await api.settings.suspendHotkeys(false);
+      message(which, "", "");
+      renderHotkey(which);
       return;
     }
     // main.js brings the old shortcut back if this one is refused.
-    const r = await api.settings.setHotkey(accelerator);
+    const r = await api.settings.setHotkey(which, accelerator);
     render(r.state);
-    if (!r.ok) message(r.error, "error");
-    else if (r.warning) message("Saved. " + r.warning, "warn");
-    else message(`Saved. ${display(r.hotkey)} now opens ClipCanvas.`, "ok");
+    if (!r.ok) message(which, r.error, "error");
+    else if (r.warning) message(which, "Saved. " + r.warning, "warn");
+    else saved(which, r.hotkey);
+  }
+
+  function saved(which, hotkey) {
+    message(which, `Saved. ${display(hotkey)} now ${SHORTCUTS[which]}.`, "ok");
   }
 
   function onKey(e) {
@@ -171,7 +178,7 @@
     const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
     if (!key) {
       // Only modifiers so far: show what is held.
-      $("hotkey").replaceChildren(...keycaps(mods.join("+")), el("span", "plus", mods.length ? "+ …" : "…"));
+      $(recording + "-keys").replaceChildren(...keycaps(mods.join("+")), el("span", "plus", mods.length ? "+ …" : "…"));
       return;
     }
     finishRecording(mods.concat(key).join("+"));
@@ -195,22 +202,25 @@
 
   // ── Events ─────────────────────────────────────────────────────────────────
   function wire() {
-    $("hotkey").addEventListener("click", startRecording);
-    // Clicking elsewhere, or leaving the window, cancels a recording.
-    $("hotkey").addEventListener("blur", () => finishRecording(null));
+    for (const which of Object.keys(SHORTCUTS)) {
+      const keys = $(which + "-keys");
+      keys.addEventListener("click", () => startRecording(which));
+      // Clicking elsewhere, or leaving the window, cancels a recording.
+      keys.addEventListener("blur", () => { if (recording === which) finishRecording(null); });
+
+      $(which + "-reset").addEventListener("click", async () => {
+        message(which, "", "");
+        const r = await api.settings.resetHotkey(which);
+        render(r.state);
+        if (r.ok && !r.state.shortcuts[which].note) saved(which, r.hotkey);
+      });
+    }
     document.addEventListener("keydown", onKey, true);
     document.addEventListener("keyup", (e) => {
       if (!swallowKeyup) return;
       e.preventDefault();
       if (!recording) swallowKeyup = false;
     }, true);
-
-    $("hotkey-reset").addEventListener("click", async () => {
-      message("", "");
-      const r = await api.settings.resetHotkey();
-      render(r.state);
-      if (r.ok && !r.state.hotkeyNote) message(`Saved. ${display(r.hotkey)} now opens ClipCanvas.`, "ok");
-    });
 
     $("capture").addEventListener("change", async (e) => {
       state.capture = await api.capture.setPaused(!e.target.checked);
@@ -237,8 +247,8 @@
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
-  function message(text, kind) {
-    const m = $("hotkey-msg");
+  function message(which, text, kind) {
+    const m = $(which + "-msg");
     m.textContent = text;
     m.className = "msg" + (kind ? " " + kind : "");
   }

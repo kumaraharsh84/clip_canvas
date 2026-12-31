@@ -3,7 +3,8 @@
 //
 //   src/main/ipc.js      the table of channels the main process answers
 //   src/main/preload.js  the functions the windows are given, one per channel
-//                        (preload-recovery.js for the recovery key window)
+//                        (preload-recovery.js and preload-quick.js for the
+//                        recovery key and quick paste windows)
 //   main.js / renderer   the events sent, and the events listened for
 //
 // A sandboxed preload cannot require ipc.js, so it names the channels again by
@@ -16,7 +17,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { ipcHandlers, recoveryHandlers, registerIpc } = require(path.join(__dirname, "..", "src", "main", "ipc.js"));
+const { ipcHandlers, recoveryHandlers, quickHandlers, registerIpc } = require(path.join(__dirname, "..", "src", "main", "ipc.js"));
 
 let failures = 0;
 const ok = (name, cond, detail) => {
@@ -53,11 +54,15 @@ const all = (source, re) => [...source.matchAll(re)].map((m) => m[1]);
      diff(answered, allowed).join(", "));
   ok("no channel is offered twice", new Set(allowed).size === allowed.length);
 
-  const recovery = Object.keys(recoveryHandlers(host));
-  const offered = all(read("src", "main", "preload-recovery.js"), /safeInvoke\("([^"]+)"/g);
-  ok("the recovery key window may call just the channels answered for it",
-     diff(offered, recovery).length === 0 && diff(recovery, offered).length === 0, offered.join(", "));
-  ok("no other window may call them", diff(recovery, allowed).length === recovery.length);
+  for (const [name, handlers, file] of [
+    ["recovery key", recoveryHandlers, "preload-recovery.js"], ["quick paste", quickHandlers, "preload-quick.js"],
+  ]) {
+    const own = Object.keys(handlers(host));
+    const offered = all(read("src", "main", file), /safeInvoke\("([^"]+)"/g);
+    ok(`the ${name} window may call just the channels answered for it`,
+       diff(offered, own).length === 0 && diff(own, offered).length === 0, offered.join(", "));
+    ok("the other windows may not call them", diff(own, allowed).length === own.length);
+  }
 
   console.log("\n-- events --");
   const sent = [...new Set(all(main, /broadcast\("([^"]+)"/g))];

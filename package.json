@@ -32,6 +32,7 @@
     "bundle:check": "npm run bundle && git diff --exit-code -- src/renderer/timecanvas.bundle.js",
     "demo": "node demo/serve.js",
     "verify:app": "electron test/verify-app.js",
+    "verify:quick": "electron test/verify-quick.js",
     "screenshots": "electron test/capture-demo.js",
     "test:db": "electron test/verify-db.js && electron test/verify-vault.js",
     "lint": "eslint .",
