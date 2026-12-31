@@ -71,5 +71,8 @@ jobs:
       - name: Quick paste
         run: npm run verify:quick
 
+      - name: Workspaces and the first launch
+        run: npm run verify:workspaces
+
       - name: The text in a picture
         run: npm run verify:ocr

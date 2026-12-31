@@ -34,6 +34,7 @@
     "verify:app": "electron test/verify-app.js",
     "verify:quick": "electron test/verify-quick.js",
     "verify:ocr": "electron test/verify-ocr.js",
+    "verify:workspaces": "electron test/verify-workspaces.js",
     "screenshots": "electron test/capture-demo.js",
     "test:db": "electron test/verify-db.js && electron test/verify-vault.js",
     "lint": "eslint .",
