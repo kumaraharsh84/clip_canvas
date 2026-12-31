@@ -26,7 +26,7 @@ const ok = (name, cond, detail) => {
   if (!cond) failures++;
   console.log(`${cond ? "  ok  " : " FAIL "} ${name}${detail ? "   " + detail : ""}`);
 };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const { settle: wait } = require("./settle");
 const fails = (fn) => { try { fn(); return ""; } catch (err) { return err.message; } };
 const errors = [];
 

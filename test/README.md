@@ -8,6 +8,7 @@ test/
   fake-clipboard.js              stands in for the real clipboard
   live-copy.js                   a copy of your own database, for the checks that can use one
   seed-db.js                     builds the synthetic database verify-app.js can run on
+  settle.js                      waits for the windows the checks drive, however slow the computer
   stand-in.js                    stands in for main.js behind the windows the checks open
 ```
 

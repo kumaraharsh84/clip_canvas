@@ -29,7 +29,7 @@ const ok = (name, cond, detail) => {
   if (!cond) failures++;
   console.log(`${cond ? "  ok  " : " FAIL "} ${name}${detail ? "   " + detail : ""}`);
 };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const { settle: wait } = require("./settle");
 
 /** A window that only believes it is shown. */
 function Unseen(options) {

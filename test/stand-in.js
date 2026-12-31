@@ -26,7 +26,8 @@ const { ipcHandlers, registerIpc } = require("../src/main/ipc");
  * @returns {object} `calls`, what was asked of it; `reading`, the text to find in a
  *   picture, or an Error; `asked` and `answer`, the last question and the button to
  *   press; `welcome`, whether this is the first launch; `updater`, electron-updater's
- *   stand-in, whose `newer` is the version it finds
+ *   stand-in, whose `newer` is the version it finds; `hold()`, to keep reading a picture
+ *   or downloading a version going until the function it returns is called
  */
 function standIn({ db, storageDir, saveTo }) {
   const updater = Object.assign(new EventEmitter(), {
@@ -34,11 +35,12 @@ function standIn({ db, storageDir, saveTo }) {
     checkForUpdates: async () => ({ isUpdateAvailable: !!updater.newer, updateInfo: { version: updater.newer } }),
     downloadUpdate: async () => {
       updater.emit("download-progress", { percent: 62.5 });
-      await new Promise((r) => setTimeout(r, 400));
+      await host.held;
     },
     quitAndInstall: () => { host.calls.push("restart"); },
   });
-  const host = { calls: [], reading: "", asked: null, answer: 0, welcome: false, updater };
+  const host = { calls: [], reading: "", asked: null, answer: 0, welcome: false, updater, held: null };
+  host.hold = () => { let go; host.held = new Promise((r) => { go = r; }); return go; };
   const { calls } = host;
   const tell = (event, state) => { for (const w of BrowserWindow.getAllWindows()) w.webContents.send(event, state); };
   const view = Object.create(db);
@@ -89,7 +91,7 @@ function standIn({ db, storageDir, saveTo }) {
     // Windows' recognition itself: verify-ocr.js.
     readImage: async (id) => {
       calls.push("read " + id);
-      await new Promise((r) => setTimeout(r, 250));
+      await host.held;
       if (host.reading instanceof Error) throw host.reading;
       return db.updateClip(id, { image_text: host.reading });
     },

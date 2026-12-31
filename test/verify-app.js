@@ -39,6 +39,7 @@ const { newSecret, databaseKey, recoveryKey } = require("../src/main/dbkey");
 const { liveCopy } = require("./live-copy");
 const { seedDatabase } = require("./seed-db");
 const { standIn } = require("./stand-in");
+const { settle: wait } = require("./settle");
 const { imageHash } = require("../src/main/clipwatch");
 const { THUMB_WIDTH, thumbPathFor, storeImage, ThumbnailBackfill } = require("../src/main/images");
 
@@ -160,7 +161,7 @@ const SNAPSHOT = `(() => {
 const WAIT_COUNT = (n) => `(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const tc = window.__tc;
-  for (let w = 0; w < 8000 && tc.getTree().count < ${n}; w += 100) await sleep(100);
+  for (let w = 0; w < 30000 && tc.getTree().count < ${n}; w += 100) await sleep(100);
   await tc.whenIdle();
   await sleep(300);
   return tc.getTree().count;
@@ -188,10 +189,14 @@ const MONTH = `(async () => {
   const tc = window.__tc;
   let best = null;
   for (const y of tc.getTree().children) for (const m of y.children) if (!best || m.count > best.count) best = m;
-  tc.viewport.fitTo({ x0: best.x, y0: best.y, x1: best.x + best.w, y1: best.y + best.h }, 12);
-  tc.invalidate();
+  // Again until it has been drawn: a flight of before may still be under way.
+  for (let w = 0; w < 20000 && !(tc.stats().frame.days >= 28); w += 400) {
+    tc.viewport.fitTo({ x0: best.x, y0: best.y, x1: best.x + best.w, y1: best.y + best.h }, 12);
+    tc.invalidate();
+    await sleep(400);
+  }
   await tc.whenIdle();
-  await sleep(1200);
+  await sleep(800);
   return { label: best.labelLong, count: best.count, frame: tc.stats().frame };
 })()`;
 
@@ -212,14 +217,14 @@ const HOUR = `(async () => {
   })(tc.getTree());
   tc.viewport.fitTo({ x0: best.x, y0: best.y, x1: best.x + best.w, y1: best.y + best.h }, 12);
   tc.invalidate();
-  for (let w = 0; w < 6000; w += 200) {
+  for (let w = 0; w < 20000; w += 200) {
     await sleep(200);
     const s = tc.images.stats();
     if (s.pending === 0 && s.queued === 0 && (s.entries > 0 || s.failed > 0)) break;
   }
   // Wait for a frame that has drawn them. Decoding finishing is not the same
   // as a frame having landed -- hidden windows throttle animation frames.
-  for (let w = 0; w < 4000; w += 100) {
+  for (let w = 0; w < 20000; w += 100) {
     const f = tc.stats().frame;
     if (f && f.thumbs > 0 && f.thumbPending === 0) break;
     tc.invalidate();
@@ -286,8 +291,10 @@ const CLIP = `(async () => {
 // Drive the Settings window as a user would: read it, record a shortcut,
 // try a reserved one, cancel one.
 const SETTINGS = `(async () => {
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  for (let w = 0; w < 5000 && !document.querySelector("#open-keys kbd"); w += 100) await sleep(100);
+  const pass = (ms) => new Promise((r) => setTimeout(r, ms));
+  // And what was asked of the main process answered: see settle.js.
+  const sleep = async (ms) => { await pass(ms); for (let i = 0; i < 3; i++) await window.api.settings.get(); await pass(20); };
+  for (let w = 0; w < 20000 && !document.querySelector("#open-keys kbd"); w += 100) await sleep(100);
   const caps = () => [...document.querySelectorAll("#open-keys kbd")].map((k) => k.textContent).join(" + ");
   const msg = () => ({ text: document.getElementById("open-msg").textContent, cls: document.getElementById("open-msg").className });
   const press = (code, key, mods = {}) =>
@@ -424,7 +431,7 @@ app.whenReady().then(async () => {
   const shot = async (name) => {
     if (!SHOTS) return;
     fs.mkdirSync(SHOTS, { recursive: true });
-    await new Promise((r) => setTimeout(r, 250));
+    await wait(250);
     const img = await win.webContents.capturePage();
     const file = path.join(SHOTS, name + ".png");
     fs.writeFileSync(file, img.toPNG());
@@ -502,13 +509,13 @@ app.whenReady().then(async () => {
       const press = async (keyCode) => {
         win.webContents.sendInputEvent({ type: "keyDown", keyCode });
         win.webContents.sendInputEvent({ type: "keyUp", keyCode });
-        await new Promise((r) => setTimeout(r, 400));
+        await wait(400);
       };
       const isOpen = () => run(`!document.getElementById("details").hidden`);
       win.webContents.focus();
 
       win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Z", modifiers: ["control"] });
-      await new Promise((r) => setTimeout(r, 300));
+      await wait(300);
       const bar = await run(`document.getElementById("bar").textContent`);
       ok("before any delete, Ctrl+Z says there is nothing to undo", bar === "Nothing to undo", bar);
 
@@ -536,7 +543,7 @@ app.whenReady().then(async () => {
         s.value = ${JSON.stringify(added.content)};
         s.dispatchEvent(new Event("input"));
       })()`);
-      await new Promise((r) => setTimeout(r, 600));
+      await wait(600);
       await press("Return");
       await run(`window.__tc.whenIdle()`);
       const hit = await run(`window.__tc.renderer.selectedKey`);
@@ -559,6 +566,7 @@ app.whenReady().then(async () => {
         t.dispatchEvent(new Event("change"));
         tc.select(other);
         await new Promise((r) => setTimeout(r, 600));
+        for (let i = 0; i < 3; i++) await window.api.capture.state(); // and the title is saved
         return other.clip.id === id && t.value !== "typed for the first";
       })()`);
       ok("a title goes to its own clip when another is selected meanwhile",
@@ -580,7 +588,7 @@ app.whenReady().then(async () => {
       const earlier = (id, secs) => db.db.prepare("UPDATE clips SET created_at = created_at - ? WHERE id = ?").run(secs, id);
       earlier(one.id, 20);
       win.webContents.send("clip:added", { id: one.id });
-      await new Promise((r) => setTimeout(r, 900));
+      await wait(900);
       const total = await run(`window.__tc.getTree().count`);
       await run(REVEAL(db.getClipById(one.id)));
       const shownBefore = await run(`document.getElementById("d-copies").hidden`);
@@ -589,7 +597,7 @@ app.whenReady().then(async () => {
       earlier(one.id, 10);
       db.addTextCopy(clip);
       win.webContents.send("clip:added", { id: one.id });
-      await new Promise((r) => setTimeout(r, 1500));
+      await wait(1500);
       const seen = await run(`(async () => {
         await window.__tc.whenIdle();
         const leaves = [];
@@ -618,7 +626,6 @@ app.whenReady().then(async () => {
     // ── 3d. Many clips at once, with a real mouse and real keys ────────────
     console.log("\n-- many clips at once --");
     {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const ids = [];
       for (let i = 0; i < 7; i++) {
         ids.push(db.addClip({ type: "text", content: `verify-app: one of many, ${i} ${now.toISOString()}`, workspace_id: target.id }).id);
@@ -829,7 +836,6 @@ app.whenReady().then(async () => {
     // ── 3e. The text in an image ──────────────────────────────────────────
     console.log("\n-- the text in an image --");
     {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const image = db.db.prepare(`SELECT * FROM clips WHERE type = 'image' AND asset_path IS NOT NULL AND workspace_id = ?
         AND deleted_at IS NULL AND is_archived = 0 AND image_text IS NULL ORDER BY created_at DESC LIMIT 1`).get(target.id);
       const see = () => run(`(() => {
@@ -841,9 +847,11 @@ app.whenReady().then(async () => {
       await run(REVEAL(image));
       ok("an image offers to read its text", (await see()).button === "Get text" && !(await see()).box);
       host.reading = new Error("Windows could not read this picture.");
+      const go = host.hold();
       await run(`document.getElementById("d-read").click()`);
       await wait(100);
       const busy = await see();
+      go();
       await wait(500);
       const failed = await see();
       ok("it shows that it is at work", busy.busy && busy.button === "Reading…", JSON.stringify(busy));
@@ -885,7 +893,6 @@ app.whenReady().then(async () => {
     // ── 3f. Copies left out on purpose, and clips forgotten ───────────────
     console.log("\n-- not saved, and forgotten --");
     {
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const bar = () => run(`document.getElementById("bar").hidden ? "" : document.getElementById("bar").textContent`);
       const skipped = { at: Date.now(), why: "it contains a GitHub token" };
       win.webContents.send("capture:changed", { paused: false, error: false, skipped });
@@ -903,9 +910,11 @@ app.whenReady().then(async () => {
       ok("the details say which program a clip came from", /from chrome(?: |$)/.test(meta), meta);
       db.eraseClips("id = ?", clip.id);
       win.webContents.send("clips:forgotten", [clip.id]);
+      await wait(100);
+      const said = await bar(); // it goes away by itself
       await wait(1200);
       const left = await run(`({ n: window.__tc.getTree().count, open: !document.getElementById("details").hidden })`);
-      ok("a forgotten clip leaves the canvas, and its details close", left.n === total - 1 && !left.open && /1 clip forgotten/.test(await bar()),
+      ok("a forgotten clip leaves the canvas, and its details close", left.n === total - 1 && !left.open && /1 clip forgotten/.test(said),
          JSON.stringify(left));
       await run(`(() => { document.getElementById("bar").hidden = true; })()`);
     }
@@ -1081,7 +1090,6 @@ app.whenReady().then(async () => {
     ok("which cannot be the one that opens ClipCanvas", /already opens ClipCanvas/.test(st.quick.refused) && st.quick.kept === "Win + Alt + C", st.quick.refused);
     {
       const js = (code) => sw.webContents.executeJavaScript(code, true);
-      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const see = () => js(`["updates-name", "updates-hint", "updates-go"].map((id) => document.getElementById(id).textContent).join(" / ")`);
       const button = () => run(`(() => { const b = document.getElementById("update"); return b.hidden ? "" : b.textContent + (b.disabled ? " (off)" : ""); })()`);
       const first = await see();
@@ -1091,8 +1099,10 @@ app.whenReady().then(async () => {
       host.updater.newer = "9.9.9";
       await js(`document.getElementById("updates-go").click()`); await wait(250);
       ok("a newer one is offered there and in the top bar", /^Version 9\.9\.9 is out .* Update and restart$/.test(await see()) && (await button()) === "Update to 9.9.9", await see());
+      const go = host.hold();
       await run(`document.getElementById("update").click()`); await wait(200);
       ok("its button downloads it, and shows how far that is", (await button()) === "Downloading 62% (off)" && /Downloading version 9\.9\.9 \/ 62%/.test(await see()), await button());
+      go();
       await wait(500);
       ok("and restarts", host.calls.includes("restart") && (await button()) === "Restarting… (off)", await button());
       await js(`document.getElementById("updates-on").click()`); await wait(150);
@@ -1109,7 +1119,7 @@ app.whenReady().then(async () => {
     if (SHOTS) {
       await sw.webContents.executeJavaScript("for (const m of document.querySelectorAll('[id$=-msg][role=status]')) m.textContent = ''");
       fs.mkdirSync(SHOTS, { recursive: true });
-      await new Promise((r) => setTimeout(r, 250));
+      await wait(250);
       fs.writeFileSync(path.join(SHOTS, "settings.png"), (await sw.webContents.capturePage()).toPNG());
       info("wrote " + path.join(SHOTS, "settings.png"));
     }
@@ -1147,7 +1157,7 @@ app.whenReady().then(async () => {
       });
       await w.loadFile(path.join(__dirname, "..", "src", "renderer", "recovery.html"));
       const js = (code) => w.webContents.executeJavaScript(code, true);
-      const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+      const pause = wait;
       await pause(150);
       return {
         w,
