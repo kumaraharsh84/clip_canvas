@@ -508,9 +508,10 @@ async function run() {
     db.deleteClips([trashed]);
     const starred = add("starred", -1); db.updateClip(starred, { is_starred: 1 });
     const pinned = add("pinned", -1); db.updateClip(pinned, { is_pinned: 1 });
+    const named = add("named", -1); db.updateClip(named, { title: "a name" });
     const shared = picture("shared"), alone = picture("alone");
     const oldPicture = add(null, -50, shared);
-    const newPictures = [add(null, -5, shared), add(null, -5, alone)];
+    const newPictures = [add(null, -5, shared), add(null, -5, { ...alone, title: "Image 640x480" })];
     const thrice = add("copied three times", -1);
     db.db.prepare("UPDATE clips SET copy_times = ? WHERE id = ?").run(JSON.stringify([secs(-90), secs(-30), secs(-1)]), thrice);
     const twice = add("copied twice", -1);
@@ -519,10 +520,10 @@ async function run() {
 
     const plan = db.copiedSince(secs(-10));
     const done = db.forgetSince(secs(-10));
-    ok("it says beforehand what it will do", plan.ids.length === done.length && plan.kept === 2, JSON.stringify({ n: plan.ids.length, kept: plan.kept }));
+    ok("it says beforehand what it will do", plan.ids.length === done.length && plan.kept === 3, JSON.stringify({ n: plan.ids.length, kept: plan.kept }));
     ok("clips of the last minutes are gone, in every workspace and from Trash",
        [...gone, trashed, ...newPictures].every((id) => !has(id)));
-    ok("older ones, and starred or pinned ones, are kept", [before, oldPicture, starred, pinned].every(has));
+    ok("older ones, and starred, pinned or named ones, are kept", [before, oldPicture, starred, pinned, named].every(has));
     ok("a picture's file goes with it, unless an older clip has the same picture", !isFile("alone") && isFile("shared"));
     const t3 = has(thrice), t2 = has(twice);
     ok("a text also copied earlier that day goes back to then",

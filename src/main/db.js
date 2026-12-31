@@ -34,6 +34,7 @@ const path = require("path");
 const fs = require("fs");
 const Database = require("better-sqlite3-multiple-ciphers");
 const { categorize, CLASSIFIER_VERSION } = require("./classifyText");
+const { isImportant } = require("../renderer/canvas/important");
 
 const SCHEMA_VERSION = 10;
 const SEARCH_LIMIT_MAX = 200;       // results per search
@@ -625,12 +626,12 @@ class ClipDatabase {
   /**
    * What forgetSince would do: the ids of the clips copied at or after `since`
    * (Unix seconds), in every workspace, in Trash and out of it, and how many
-   * more are kept because they are starred or pinned.
+   * more are kept because they are starred, pinned or named.
    * @returns {{ids: number[], kept: number}}
    */
   copiedSince(since) {
-    const rows = this.db.prepare("SELECT id, is_starred OR is_pinned AS kept FROM clips WHERE created_at >= ?").all(since);
-    const ids = rows.filter((r) => !r.kept).map((r) => r.id);
+    const rows = this.db.prepare("SELECT id, type, title, is_starred, is_pinned FROM clips WHERE created_at >= ?").all(since);
+    const ids = rows.filter((r) => !isImportant(r)).map((r) => r.id);
     return { ids, kept: rows.length - ids.length };
   }
 

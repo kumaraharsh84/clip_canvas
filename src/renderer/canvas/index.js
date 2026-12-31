@@ -25,6 +25,7 @@ const { TextureCache } = require("./texturecache");
 const { fillDay, hourKey } = require("./layout");
 const Cal = require("./calendar");
 const { describeNode } = require("./describe");
+const { nameOf, isImportant } = require("./important");
 const { mountTimelineStrip } = require("./timelinestrip");
 const { CATEGORIES, categoryOf } = require("./classify");
 
@@ -39,8 +40,8 @@ const PUMP_DELAY_MS = 40;
  * @param {object}      opts
  * @param {function}    opts.onSelect     (clipOrNull, node) => void
  * @param {function}    opts.onMarks      (clips, leftOut) => void -- the clips selected
- *                                        together, and how many starred or pinned
- *                                        ones were left out
+ *                                        together, and how many important ones
+ *                                        were left out
  * @param {function}    opts.onHover      (nodeOrNull) => void
  * @param {function}    opts.onFrame      (stats) => void
  * @param {function}    opts.resolveImage (clip, size) => URLs to try, in order, for a
@@ -422,9 +423,9 @@ function mountTimeCanvas(host, opts) {
   }
 
   /**
-   * Mark `base` and the clips of the cards in a world rect. Starred and pinned
-   * ones are left out, or sweeping up many would delete one unnoticed; a
-   * Ctrl+click still marks them.
+   * Mark `base` and the clips of the cards in a world rect. Important ones
+   * are left out, or sweeping up many would delete one unnoticed; a Ctrl+click
+   * still marks them.
    */
   function markIn(rect, base, wanted = () => true) {
     if (selectedClip) select(null);
@@ -434,7 +435,7 @@ function mountTimeCanvas(host, opts) {
       if (!intersects(n, rect)) return;
       if (!n.clip) { n.children.forEach(walk); return; }
       if (next.has(n.clip.id) || !wanted(n)) return;
-      if (n.clip.is_starred || n.clip.is_pinned) leftOut++;
+      if (isImportant(n.clip)) leftOut++;
       else next.set(n.clip.id, n.clip);
     })(root);
     mark(next, leftOut);
@@ -577,4 +578,4 @@ function memorySource(clips) {
   };
 }
 
-module.exports = { mountTimeCanvas, mountTimelineStrip };
+module.exports = { mountTimeCanvas, mountTimelineStrip, nameOf, isImportant };

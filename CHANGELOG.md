@@ -14,8 +14,8 @@ All notable changes to ClipCanvas. The format follows
 - An MIT license.
 - The Delete key moves the selected clip to Trash.
 - Many clips can be selected and deleted together: Shift+drag draws a box,
-  Ctrl+click adds one, Ctrl+A takes those on screen. Starred and pinned clips
-  are left out of a box and of Ctrl+A.
+  Ctrl+click adds one, Ctrl+A takes those on screen. Starred, pinned and named
+  clips are left out of a box and of Ctrl+A.
 - Ctrl+Z, or *Undo* in the bar that follows a delete, brings deleted clips back.
 - Each clip records the program it was copied from, shown in its details.
 - *Never save from*, in Settings: programs whose copies are not saved. It
@@ -28,7 +28,7 @@ All notable changes to ClipCanvas. The format follows
   history is encrypted when you choose to, once you have saved the recovery key.
   Images stay ordinary files.
 - *Forget the last 10 minutes*, in the tray menu and in Settings, deletes what
-  was just copied for good. Starred and pinned clips stay.
+  was just copied for good. Starred, pinned and named clips stay.
 
 ### Changed
 

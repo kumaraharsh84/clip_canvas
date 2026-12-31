@@ -677,12 +677,13 @@ app.whenReady().then(async () => {
     {
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       const ids = [];
-      for (let i = 0; i < 6; i++) {
+      for (let i = 0; i < 7; i++) {
         ids.push(db.addClip({ type: "text", content: `verify-app: one of many, ${i} ${now.toISOString()}`, workspace_id: target.id }).id);
       }
       db.updateClip(ids[2], { is_starred: 1 });
-      const [a, b, starred, c] = ids;
-      const plain = ids.filter((id) => id !== starred);
+      db.updateClip(ids[4], { title: "the office wifi" });
+      const [a, b, starred, c, named] = ids;
+      const plain = ids.filter((id) => id !== starred && id !== named);
       const total = db.getDayCounts({ workspaceId: target.id }).reduce((s, r) => s + r.n, 0);
       win.webContents.send("clip:added", { id: a });
       await run(WAIT_COUNT(total));
@@ -707,7 +708,7 @@ app.whenReady().then(async () => {
         const px = (x, y) => ({ x: Math.round(box.left + (x - vp.x) * vp.scale), y: Math.round(box.top + (y - vp.y) * vp.scale) });
         for (const n of hour.children) found[n.clip.id] = px(n.x + n.w / 2, n.y + n.h / 2);
         return { cards: found, from: px(hour.x, hour.y), to: px(hour.x + hour.w, hour.y + hour.h),
-                 plain: hour.children.filter((n) => !n.clip.is_starred && !n.clip.is_pinned).map((n) => n.clip.id),
+                 plain: hour.children.filter((n) => !window.ClipCanvasTimeCanvas.isImportant(n.clip)).map((n) => n.clip.id),
                  scale: vp.scale, x: vp.x };
       })()`);
       const mouse = (type, p, modifiers = []) =>
@@ -749,8 +750,8 @@ app.whenReady().then(async () => {
       // From below the hour up to its top left: drawn backwards, it is still a box.
       await drag({ x: p.to.x + 12, y: p.to.y + 12 }, { x: p.from.x - 12, y: p.from.y - 12 }, ["shift"]);
       const boxed = await seen();
-      ok("Shift+drag selects every clip in the box, but not a starred one",
-         same(boxed.marks, p.plain) && plain.every((id) => boxed.marks.includes(id)) && /starred or pinned left out/.test(boxed.bar), boxed.bar);
+      ok("Shift+drag selects every clip in the box, but not a starred or named one",
+         same(boxed.marks, p.plain) && plain.every((id) => boxed.marks.includes(id)) && /starred, pinned or named left out/.test(boxed.bar), boxed.bar);
       ok("the canvas stays where it was, and no text on the page is selected",
          (await run("window.__tc.viewport.x")) === p.x && boxed.text === "", JSON.stringify(boxed.text));
       await shot("selected-many");
@@ -758,7 +759,7 @@ app.whenReady().then(async () => {
       await press("Delete");
       const gone = await seen();
       ok("Delete moves them all to Trash, and offers them back",
-         before === 0 && trashed(p.plain) === p.plain.length && !db.getClipById(starred).deleted_at &&
+         before === 0 && trashed(p.plain) === p.plain.length && trashed([starred, named]) === 0 &&
          gone.marks.length === 0 && /moved to Trash/.test(gone.bar) && /Undo/.test(gone.bar), gone.bar);
       await shot("deleted-many");
       await press("Z", ["control"]);
@@ -781,8 +782,8 @@ app.whenReady().then(async () => {
       p = await at();
       await press("A", ["control"]);
       const all = await seen();
-      ok("Ctrl+A selects what is on screen, starred ones aside",
-         plain.every((id) => all.marks.includes(id)) && !all.marks.includes(starred) && all.text === "", all.bar);
+      ok("Ctrl+A selects what is on screen, starred and named ones aside",
+         plain.every((id) => all.marks.includes(id)) && !all.marks.includes(starred) && !all.marks.includes(named) && all.text === "", all.bar);
       await click(p.cards[starred], ["control"]);
       ok("Ctrl+click still selects a starred one", (await seen()).marks.includes(starred));
       await press("Escape");

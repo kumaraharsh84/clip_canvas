@@ -29,6 +29,7 @@ navigate into a level, you fly into it.
 | `controls.js` | Smooth zoom, drag inertia, fly in/out, hover, keys |
 | `timelinestrip.js` | The day-by-day strip under the canvas |
 | `describe.js` | Plain-data description of a node for the info panel |
+| `important.js` | Which clips are starred, pinned or named, and so not deleted unasked |
 | `viewport.js` · `lod.js` · `lru.js` | Transform, level names, caches |
 | `index.js` | `mountTimeCanvas()`, the dirty-driven frame loop, loading days as they come into view |
 | `build.js` | Bundles all of it into one browser-loadable file |

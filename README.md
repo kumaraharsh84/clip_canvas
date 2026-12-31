@@ -104,9 +104,9 @@ npm run build   # dist/ClipCanvas Setup <version>.exe
   Star, Pin, Archive and Delete. Delete moves a clip to Trash; in Trash,
   Restore brings it back and *Empty trash* deletes everything there for good,
   after telling you how many clips and how much space.
-- **Many clips at once** — a box or Ctrl+A leaves out starred and pinned clips,
-  so sweeping up a day cannot delete one unnoticed; Ctrl+click still selects
-  them. In Trash, the same selection is restored together.
+- **Many clips at once** — a box or Ctrl+A leaves out starred, pinned and
+  named clips, so sweeping up a day cannot delete one unnoticed; Ctrl+click
+  still selects them. In Trash, the same selection is restored together.
 - **Settings** — change the shortcut (click the keys, press a new
   combination), pause capture, choose what is never saved, forget the last
   10 minutes (also in the tray menu), Start with Windows, see how much is stored,

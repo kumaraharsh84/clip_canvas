@@ -322,11 +322,11 @@
   function onMarks(clips, leftOut) {
     marks = clips;
     if (!clips.length) {
-      if (leftOut) showBar("Starred and pinned clips are left out. Ctrl+click selects one.", [], 5000);
+      if (leftOut) showBar("Starred, pinned and named clips are left out. Ctrl+click selects one.", [], 5000);
       else el.bar.hidden = true;
       return;
     }
-    showBar(`${clipsText(clips.length)} selected` + (leftOut ? ` · ${leftOut} starred or pinned left out` : ""), [
+    showBar(`${clipsText(clips.length)} selected` + (leftOut ? ` · ${leftOut} starred, pinned or named left out` : ""), [
       el.filter.value === "trash" ? ["Restore", restoreSelected] : ["Delete", deleteSelected, "danger"],
       ["Clear", deselect],
     ]);

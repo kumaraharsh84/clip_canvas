@@ -115,5 +115,16 @@ if (classify) {
   }
 }
 
+console.log("\n-- which clips matter to their owner --");
+{
+  const { nameOf, isImportant } = require("../src/renderer/canvas/important");
+  const rule = (what, ok) => { if (!ok) failures++; console.log(`${ok ? "  ok  " : " FAIL "} ${what}`); };
+  rule("a plain clip does not", !isImportant({ type: "text", title: null }) && !isImportant({ type: "text", title: "" }));
+  rule("a starred, a pinned and a named one do",
+    [{ is_starred: 1 }, { is_pinned: 1 }, { title: "wifi" }].every((c) => isImportant({ type: "text", title: null, ...c })));
+  rule("the title an image is saved with is not a name", !isImportant({ type: "image", title: "Image 1920x1080" }));
+  rule("one its owner typed is", nameOf({ type: "image", title: "Seat map" }) === "Seat map");
+}
+
 console.log(failures ? `\n${failures} FAILURE(S)\n` : "\nALL CHECKS PASSED\n");
 process.exit(failures ? 1 : 0);

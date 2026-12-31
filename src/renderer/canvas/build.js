@@ -24,6 +24,7 @@ const MODULES = [
   "layout.js",
   "calendar.js",
   "describe.js",
+  "important.js",
   "imagecache.js",
   "texturecache.js",
   "renderer2d.js",

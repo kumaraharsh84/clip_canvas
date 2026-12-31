@@ -343,7 +343,7 @@ async function forgetRecent() {
   const since = Math.floor(Date.now() / 1000) - FORGET_MINUTES * 60;
   const { ids, kept } = db.copiedSince(since);
   const clips = (n) => `${n} ${n === 1 ? "clip" : "clips"}`;
-  const keptText = kept ? `${clips(kept)} starred or pinned will be kept.` : "";
+  const keptText = kept ? `${clips(kept)} starred, pinned or named will be kept.` : "";
   const parent = BrowserWindow.getFocusedWindow();
   const ask = (o) => (parent ? dialog.showMessageBox(parent, o) : dialog.showMessageBox(o));
 
