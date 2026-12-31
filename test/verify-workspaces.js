@@ -153,7 +153,7 @@ async function windows() {
     view: document.getElementById("workspace").textContent, capture: document.getElementById("capture").textContent,
     rows: [...document.querySelectorAll("#workspace-list .item")].map((r) => r.innerText.replace(/\\s+/g, " ").trim()),
     menu: document.getElementById("workspaces").matches(":popover-open"), error: document.getElementById("workspace-error").textContent,
-    bar: document.getElementById("bar").hidden ? "" : document.getElementById("bar").textContent, count: window.__tc.getTree().count,
+    bar: document.getElementById("bar").hidden ? "" : document.getElementById("bar").textContent, said: document.getElementById("bar").textContent, count: window.__tc.getTree().count,
     move: document.getElementById("d-move").offsetParent !== null, details: !document.getElementById("details").hidden,
     empty: document.getElementById("empty").hidden ? "" : document.getElementById("empty").textContent,
     marks: window.__tc.renderer.marked.size, results: document.getElementById("results").hidden ? "" : document.getElementById("results").innerText,
@@ -179,7 +179,7 @@ async function windows() {
   s = await see();
   const study = db.listWorkspaces().find((w) => w.name === "Study").id;
   ok("a new one is opened, empty", s.view === "Study" && s.count === 0 && !s.menu, JSON.stringify([s.view, s.count]));
-  ok("copies still go to Personal, and it says so in three places", s.capture === "Saving to Personal" && /still go to Personal/.test(s.bar) && /saved in Personal/.test(s.empty) && host.workspaces.savingTo === home, s.bar);
+  ok("copies still go to Personal, and it says so in three places", s.capture === "Saving to Personal" && /still go to Personal/.test(s.said) && /saved in Personal/.test(s.empty) && host.workspaces.savingTo === home, s.bar);
   await main.click("#workspace");
   await main.shot("workspaces-menu");
   s = await see();
@@ -202,11 +202,11 @@ async function windows() {
   await main.click("#move .pick", 700);
   s = await see();
   const where = (ids) => ids.map((id) => db.getClipById(id).workspace_id === study ? "S" : "P").join("");
-  ok("the clip moves, and leaves the canvas", where(clips) === "SPP" && s.count === 2 && !s.details && /1 clip moved to Study/.test(s.bar), s.bar);
+  ok("the clip moves, and leaves the canvas", where(clips) === "SPP" && s.count === 2 && !s.details && /1 clip moved to Study/.test(s.said), s.said);
   main.w.webContents.focus();
   await main.key("Z", ["control"]);
   s = await see();
-  ok("Ctrl+Z brings it back", where(clips) === "PPP" && s.count === 3 && /moved back to Personal/.test(s.bar), s.bar);
+  ok("Ctrl+Z brings it back", where(clips) === "PPP" && s.count === 3 && /moved back to Personal/.test(s.said), s.said);
   await main.run("window.__tc.showToday(false)"); await wait(500);
   await main.key("A", ["control"]);
   ok("the bar for many has it too", (await see()).marks === 3 && /Delete.*Move…/.test((await see()).bar), (await see()).bar);

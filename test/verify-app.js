@@ -167,12 +167,25 @@ const WAIT_COUNT = (n) => `(async () => {
   return tc.getTree().count;
 })()`;
 
+// Until the camera has stood still for a moment: in the page.
+const LANDED = `(async () => {
+  const vp = window.__tc.viewport;
+  let was = null;
+  for (let w = 0, still = 0; w < 30000 && still < 3; w += 150) {
+    await new Promise((r) => setTimeout(r, 150));
+    const is = [vp.x, vp.y, vp.scale].join();
+    still = is === was ? still + 1 : 0;
+    was = is;
+  }
+})()`;
+
 const REVEAL = (clip) => `(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const tc = window.__tc;
   const clip = ${JSON.stringify(clip)};
   const leaf = await tc.reveal(clip);
-  await sleep(800);
+  await sleep(300);
+  await ${LANDED};
   await tc.whenIdle();
   const d = leaf && leaf.parent && leaf.parent.parent;
   const v = tc.viewport.worldBounds();
@@ -189,11 +202,13 @@ const MONTH = `(async () => {
   const tc = window.__tc;
   let best = null;
   for (const y of tc.getTree().children) for (const m of y.children) if (!best || m.count > best.count) best = m;
-  // Again until it has been drawn: a flight of before may still be under way.
-  for (let w = 0; w < 20000 && !(tc.stats().frame.days >= 28); w += 400) {
+  // Until it stays: a flight of before may still be under way, and move on.
+  for (let w = 0, still = 0; w < 20000 && still < 2; w += 400) {
     tc.viewport.fitTo({ x0: best.x, y0: best.y, x1: best.x + best.w, y1: best.y + best.h }, 12);
+    const { scale } = tc.viewport;
     tc.invalidate();
     await sleep(400);
+    still = tc.viewport.scale === scale ? still + 1 : 0;
   }
   await tc.whenIdle();
   await sleep(800);
@@ -642,19 +657,30 @@ app.whenReady().then(async () => {
         marks: [...window.__tc.renderer.marked.keys()], open: window.__tc.renderer.selectedKey,
         details: !document.getElementById("details").hidden,
         bar: document.getElementById("bar").hidden ? "" : document.getElementById("bar").textContent,
+        said: document.getElementById("bar").textContent, // the last thing it said, also when that has gone away
         text: String(getSelection()),
       })`);
-      /** Frame this hour, and say where in the window each new card's middle is, and the hour's corners. */
+      /**
+       * Frame this hour, and say where in the window each new card's middle is,
+       * and the hour's corners. It is put where nothing opens over it, the
+       * details on the right and the bar below, or a click would land on a button
+       * there: how many cards it has, and so where the new ones are, depends on
+       * the minute and on the screen.
+       */
       const at = () => run(`(async () => {
         const tc = window.__tc, vp = tc.viewport, found = {};
         await tc.whenIdle();
         const day = tc.dayNode(${now.getFullYear()}, ${now.getMonth() + 1}, ${now.getDate()});
         const has = (h) => h.children.some((n) => n.clip.id === ${a});
         const hour = day.children.find(has);
-        vp.fitTo({ x0: hour.x, y0: hour.y, x1: hour.x + hour.w, y1: hour.y + hour.h }, 90);
-        tc.invalidate();
-        await new Promise((r) => setTimeout(r, 300));
         const box = document.querySelector("canvas.time-canvas-2d").getBoundingClientRect();
+        const scale = Math.min((box.width - 530) / hour.w, (box.height - 160) / hour.h);
+        for (let still = 0; still < 2;) { // a flight of before may still be under way, and move on
+          vp.restore({ x: hour.x - 40 / scale, y: hour.y - 40 / scale, scale });
+          tc.invalidate();
+          await new Promise((r) => setTimeout(r, 200));
+          still = vp.scale === scale ? still + 1 : 0;
+        }
         const px = (x, y) => ({ x: Math.round(box.left + (x - vp.x) * vp.scale), y: Math.round(box.top + (y - vp.y) * vp.scale) });
         for (const n of hour.children) found[n.clip.id] = px(n.x + n.w / 2, n.y + n.h / 2);
         return { cards: found, from: px(hour.x, hour.y), to: px(hour.x + hour.w, hour.y + hour.h),
@@ -697,8 +723,9 @@ app.whenReady().then(async () => {
       const none = await seen();
       ok("Esc lets go of them", none.marks.length === 0 && none.bar === "", JSON.stringify(none));
 
-      // From below the hour up to its top left: drawn backwards, it is still a box.
-      await drag({ x: p.to.x + 12, y: p.to.y + 12 }, { x: p.from.x - 12, y: p.from.y - 12 }, ["shift"]);
+      // From the hour's lower right to its upper left: drawn backwards, it is still
+      // a box. Inside its frame, or it would reach into the hour beside it.
+      await drag({ x: p.to.x - 2, y: p.to.y - 2 }, { x: p.from.x + 2, y: p.from.y + 2 }, ["shift"]);
       const boxed = await seen();
       ok("Shift+drag selects every clip in the box, but not a starred or named one",
          same(boxed.marks, p.plain) && plain.every((id) => boxed.marks.includes(id)) && /starred, pinned or named left out/.test(boxed.bar), boxed.bar);
@@ -710,10 +737,10 @@ app.whenReady().then(async () => {
       const gone = await seen();
       ok("Delete moves them all to Trash, and offers them back",
          before === 0 && trashed(p.plain) === p.plain.length && trashed([starred, named]) === 0 &&
-         gone.marks.length === 0 && /moved to Trash/.test(gone.bar) && /Undo/.test(gone.bar), gone.bar);
+         gone.marks.length === 0 && /moved to Trash/.test(gone.said) && /Undo/.test(gone.said), gone.said);
       await shot("deleted-many");
       await press("Z", ["control"]);
-      ok("Ctrl+Z brings them all back", trashed(p.plain) === 0 && /restored/.test((await seen()).bar), (await seen()).bar);
+      ok("Ctrl+Z brings them all back", trashed(p.plain) === 0 && /restored/.test((await seen()).said), (await seen()).said);
       await run(WAIT_COUNT(total));
 
       p = await at();
@@ -806,7 +833,7 @@ app.whenReady().then(async () => {
       await press("Escape");
       ok("a name typed and left with Esc is saved", db.getClipById(a).title === "bank", String(db.getClipById(a).title));
       await typeName(b, "train");
-      await click(p.cards[a]); // to the left of the details, which cover the later cards
+      await click(p.cards[a]);
       const left = await seen();
       ok("and one left by clicking another clip", left.open === "c" + a && db.getClipById(b).title === "train" && db.getClipById(a).title === "bank", String(db.getClipById(b).title));
       await press("Escape");
@@ -841,7 +868,7 @@ app.whenReady().then(async () => {
       const see = () => run(`(() => {
         const $ = (id) => document.getElementById(id), shown = (id) => $(id).offsetParent !== null;
         return { button: shown("d-read") && $("d-read").textContent, busy: $("d-read").disabled, box: shown("d-words"), text: $("d-words").value,
-                 bar: $("bar").hidden ? "" : $("bar").textContent, open: !$("details").hidden };
+                 bar: $("bar").hidden ? "" : $("bar").textContent, said: $("bar").textContent, open: !$("details").hidden };
       })()`);
       const stored = () => db.getClipById(image.id).image_text;
       await run(REVEAL(image));
@@ -855,11 +882,11 @@ app.whenReady().then(async () => {
       await wait(500);
       const failed = await see();
       ok("it shows that it is at work", busy.busy && busy.button === "Reading…", JSON.stringify(busy));
-      ok("when that fails it says why, and can be tried again", /could not read/.test(failed.bar) && failed.button === "Get text" && !failed.busy, failed.bar);
+      ok("when that fails it says why, and can be tried again", /could not read/.test(failed.said) && failed.button === "Get text" && !failed.busy, failed.said);
       host.reading = "";
       await run(`document.getElementById("d-read").click()`);
       await wait(600);
-      ok("a picture without text is said to have none", /no text/.test((await see()).bar) && !(await see()).box);
+      ok("a picture without text is said to have none", /no text/.test((await see()).said) && !(await see()).box);
       host.reading = "gate B12\n    boarding 18:40";
       await run(`document.getElementById("d-read").click()`);
       await wait(600);
@@ -893,7 +920,7 @@ app.whenReady().then(async () => {
     // ── 3f. Copies left out on purpose, and clips forgotten ───────────────
     console.log("\n-- not saved, and forgotten --");
     {
-      const bar = () => run(`document.getElementById("bar").hidden ? "" : document.getElementById("bar").textContent`);
+      const bar = () => run(`document.getElementById("bar").textContent`); // the last thing it said
       const skipped = { at: Date.now(), why: "it contains a GitHub token" };
       win.webContents.send("capture:changed", { paused: false, error: false, skipped });
       await wait(200);
