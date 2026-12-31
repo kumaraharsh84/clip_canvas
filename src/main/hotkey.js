@@ -1,7 +1,7 @@
 // ─── src/main/hotkey.js ──────────────────────────────────────────────────────
-// The global shortcut that opens ClipCanvas: the defaults, which shortcuts may
-// be chosen instead, which one to use when some are taken, and how they are
-// written.
+// The global shortcuts, one that opens ClipCanvas and one for quick paste: the
+// defaults, which shortcuts may be chosen instead, which one to use when some
+// are taken, and how they are written. Registering them is shortcut.js.
 //
 // WHY WIN+ALT+V
 // A global shortcut is taken from EVERY app while ClipCanvas runs. The obvious
@@ -10,7 +10,7 @@
 // stop working in all of them. Win+Alt+V sits beside Windows' own clipboard
 // history (Win+V), and apps almost never use Win shortcuts. Any shortcut may
 // already be held by another program, which is why there is a list of
-// fallbacks, not one default.
+// fallbacks, not one default. Quick paste has the same with C, the next key.
 //
 // Accelerators are kept in one canonical form -- modifiers in the order Super
 // (Win), Ctrl, Alt, Shift, as Windows writes them, then one key in Electron's
@@ -22,6 +22,7 @@
 // Tried in order until one can be registered.
 const DEFAULT_HOTKEYS = ["Super+Alt+V", "Ctrl+Alt+V", "Ctrl+Alt+Shift+V"];
 const DEFAULT_HOTKEY = DEFAULT_HOTKEYS[0];
+const QUICK_HOTKEYS = ["Super+Alt+C", "Ctrl+Alt+C", "Ctrl+Alt+Shift+C"];
 
 const MODIFIER_ORDER = ["Super", "Ctrl", "Alt", "Shift"];
 const MODIFIERS = {
@@ -109,24 +110,24 @@ function check(acc) {
 
 /**
  * Which shortcut to use: the saved one if it can be registered, otherwise the
- * first default that can. `register(accelerator)` tries one and returns
+ * first of `defaults` that can. `register(accelerator)` tries one and returns
  * whether it worked. `note` explains, in the Settings window's words, any
  * shortcut other than the one the user would expect -- or that none worked.
  * @returns {{hotkey: string|null, note: string|null}}
  */
-function choose(saved, register) {
+function choose(saved, register, defaults = DEFAULT_HOTKEYS) {
   const tried = [];
   if (saved) {
     if (register(saved)) return { hotkey: saved, note: null };
     tried.push(saved);
   }
-  for (const d of DEFAULT_HOTKEYS) {
+  for (const d of defaults) {
     if (d === saved) continue;
     if (register(d)) {
       if (!tried.length) return { hotkey: d, note: null };
       // Name what the user expected -- their own, or the first default -- not
       // every fallback that happened to be taken on the way.
-      const expected = saved ? [saved] : [DEFAULT_HOTKEY];
+      const expected = saved ? [saved] : [defaults[0]];
       return { hotkey: d, note: `${list(expected)} is used by another app, so ClipCanvas is using ${display(d)}.` };
     }
     tried.push(d);
@@ -144,4 +145,4 @@ function display(hotkey) {
   return String(hotkey).split("+").map((p) => (p === "Super" ? "Win" : p)).join(" + ");
 }
 
-module.exports = { DEFAULT_HOTKEY, DEFAULT_HOTKEYS, normalize, check, choose, display };
+module.exports = { DEFAULT_HOTKEY, DEFAULT_HOTKEYS, QUICK_HOTKEYS, normalize, check, choose, display };

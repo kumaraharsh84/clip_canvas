@@ -1,13 +1,13 @@
 // ─── test/verify-hotkey.js ───────────────────────────────────────────────────
 // Checks for src/main/hotkey.js: the defaults, which shortcuts may be chosen,
 // which one is used when some are taken, and the canonical form they are
-// saved in.
+// saved in. And for src/main/shortcut.js: registering and changing them.
 //
 // Usage:  node test/verify-hotkey.js
 // ─────────────────────────────────────────────────────────────────────────────
 
 const path = require("path");
-const { DEFAULT_HOTKEY, DEFAULT_HOTKEYS, normalize, check, choose, display } =
+const { DEFAULT_HOTKEY, DEFAULT_HOTKEYS, QUICK_HOTKEYS, normalize, check, choose, display } =
   require(path.join(__dirname, "..", "src", "main", "hotkey.js"));
 
 let failures = 0;
@@ -18,8 +18,10 @@ const ok = (name, cond, detail) => {
 
 console.log("\n-- the defaults --");
 {
-  const bad = DEFAULT_HOTKEYS.filter((d) => { const r = check(d); return !r.ok || r.warning || r.hotkey !== d; });
-  ok("every default is allowed, canonical, and has no warning", bad.length === 0, bad.join(", ") || DEFAULT_HOTKEYS.join(", "));
+  const every = [...DEFAULT_HOTKEYS, ...QUICK_HOTKEYS];
+  const bad = every.filter((d) => { const r = check(d); return !r.ok || r.warning || r.hotkey !== d; });
+  ok("every default is allowed, canonical, and has no warning", bad.length === 0, bad.join(", ") || every.join(", "));
+  ok("the two shortcuts share none", new Set(every).size === every.length);
   ok("the first default is Win + Alt + V", display(DEFAULT_HOTKEY) === "Win + Alt + V", display(DEFAULT_HOTKEY));
   ok("none is Ctrl+Shift+V, which browsers and editors use", !DEFAULT_HOTKEYS.includes("Ctrl+Shift+V"));
 }
@@ -89,6 +91,45 @@ console.log("\n-- which one is used when some are taken --");
   choose(DEFAULT_HOTKEY, (acc) => { tries.push(acc); return false; });
   ok("a saved shortcut that is also a default is not tried twice",
      tries.filter((t) => t === DEFAULT_HOTKEY).length === 1, tries.join(", "));
+}
+
+console.log("\n-- registering and changing them --");
+{
+  const { Shortcut } = require(path.join(__dirname, "..", "src", "main", "shortcut.js"));
+  const taken = new Set(["Ctrl+Alt+T"]), held = new Map(), kept = {}, ran = [];
+  const make = (key, defaults, does) => new Shortcut({
+    globalShortcut: {
+      register: (acc, run) => { if (taken.has(acc) || held.has(acc)) return false; held.set(acc, run); return true; },
+      unregister: (acc) => { held.delete(acc); },
+    },
+    settings: { get: (k) => kept[k], set: (k, v) => { kept[k] = v; } },
+    key, defaults, does, run: () => ran.push(does),
+  });
+  const open = make("hotkey", DEFAULT_HOTKEYS, "opens ClipCanvas");
+  const quick = make("quickHotkey", QUICK_HOTKEYS, "opens quick paste");
+  open.others = [quick]; quick.others = [open];
+  open.start(); quick.start();
+  const now = () => [...held.keys()].sort().join(", ");
+  held.get("Super+Alt+C")();
+  ok("both are registered, and each does its own thing", now() === "Super+Alt+C, Super+Alt+V" && ran.join() === "opens quick paste", now());
+
+  const rival = quick.set(DEFAULT_HOTKEY);
+  ok("one may not take the other's", !rival.ok && /Win \+ Alt \+ V already opens ClipCanvas/.test(rival.error) && now() === "Super+Alt+C, Super+Alt+V", rival.error);
+  const lost = quick.set("Ctrl+Alt+T");
+  ok("another app's leaves the old one working", !lost.ok && /used by another app/.test(lost.error) && held.has("Super+Alt+C"), lost.error);
+  ok("a new one replaces the old, and is remembered", quick.set("ctrl+alt+j").ok && now() === "Ctrl+Alt+J, Super+Alt+V" && kept.quickHotkey === "Ctrl+Alt+J", now());
+
+  open.suspend(); quick.suspend(); quick.suspend();
+  const none = now();
+  open.resume(); quick.resume(); quick.resume();
+  ok("both are let go while one is recorded, and come back", none === "" && now() === "Ctrl+Alt+J, Super+Alt+V", now());
+  quick.suspend();
+  quick.set("Ctrl+C");
+  ok("a refused one brings the old one back", held.has("Ctrl+Alt+J"));
+  quick.suspend();
+  ok("chosen while suspended, only the new one is held", quick.set("Ctrl+Alt+M").ok && now() === "Ctrl+Alt+M, Super+Alt+V", now());
+  const back = quick.reset();
+  ok("the default can be had back, and is not saved", back.ok && back.hotkey === "Super+Alt+C" && now() === "Super+Alt+C, Super+Alt+V" && kept.quickHotkey === undefined, now());
 }
 
 console.log("\n-- how they are shown --");
