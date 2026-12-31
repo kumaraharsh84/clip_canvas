@@ -26,8 +26,8 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "build": "electron-builder",
-    "test": "node test/verify-classify.js && node test/verify-timecanvas-2d.js && node test/verify-clipwatch.js && node test/verify-asset-protocol.js && node test/verify-hotkey.js && node test/verify-privacy.js && node test/verify-ipc.js",
+    "build": "electron-builder --publish never",
+    "test": "node test/verify-classify.js && node test/verify-timecanvas-2d.js && node test/verify-clipwatch.js && node test/verify-asset-protocol.js && node test/verify-hotkey.js && node test/verify-privacy.js && node test/verify-updates.js && node test/verify-ipc.js",
     "bundle": "node src/renderer/canvas/build.js",
     "bundle:check": "npm run bundle && git diff --exit-code -- src/renderer/timecanvas.bundle.js",
     "demo": "node demo/serve.js",
@@ -43,6 +43,7 @@
   },
   "dependencies": {
     "better-sqlite3-multiple-ciphers": "^13.2.0",
+    "electron-updater": "^6.8.11",
     "koffi": "^3.4.0"
   },
   "devDependencies": {
@@ -64,7 +65,13 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "include": "build/installer.nsh"
+      "include": "build/installer.nsh",
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "publish": {
+      "provider": "github",
+      "owner": "kumaraharsh84",
+      "repo": "clip_canvas"
     },
     "copyright": "Copyright © 2026 kumar",
     "files": [
