@@ -36,13 +36,17 @@ const Database = require("better-sqlite3-multiple-ciphers");
 const { categorize, CLASSIFIER_VERSION } = require("./classifyText");
 const { isImportant } = require("../renderer/canvas/important");
 
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 const SEARCH_LIMIT_MAX = 200;       // results per search
 const SEARCH_RECENT_MATCHES = 1000; // a query matching more clips than this is ranked among its newest
 const DAY_REQUEST_MAX_DAYS = 400;     // days per getClipsForDays call
 const DAY_REQUEST_MAX_CLIPS = 20000;  // clips per getClipsForDays call
 const RECENT_CLIPS = 500;             // clips recentPrograms looks back over
 const SAME_COPY_SECONDS = 3;          // the same text again this soon is one copy: some apps write the clipboard twice
+
+// A workspace's colour until its owner picks one: by its id, so it stays.
+const COLORS = ["#6fa8dc", "#39d98a", "#e5b454", "#b08bd9", "#e06c75", "#4fc1c9", "#e28bb3", "#a3b86c"];
+const WORKSPACE_NAME_MAX = 40;
 
 // clips.source when it is not known which program a copy came from: the
 // column's default, and what every clip saved before programs were recorded has.
@@ -175,6 +179,9 @@ class ClipDatabase {
     addColumn("clips", "copy_times", "TEXT DEFAULT NULL");
     // v12: the text read from an image (ocr.js), as its owner corrected it.
     addColumn("clips", "image_text", "TEXT DEFAULT NULL");
+
+    // v13: the colour its owner gave a workspace. NULL: one of COLORS.
+    addColumn("workspaces", "color", "TEXT DEFAULT NULL");
 
     // idx_clips_day_counts holds every column getDayCounts reads, so the counts
     // never touch the table; its leading columns also find one day's clips.
@@ -316,6 +323,9 @@ class ClipDatabase {
       .run("Personal", "personal", 1);
   }
 
+  /** Several statements, all of them or none. */
+  atOnce(fn) { return this.db.transaction(fn)(); }
+
   // ── Workspaces ─────────────────────────────────────────────────────────────
   listWorkspaces() {
     return this.db.prepare(`
@@ -324,19 +334,57 @@ class ClipDatabase {
                WHERE c.workspace_id = w.id AND c.deleted_at IS NULL) AS clip_count
         FROM workspaces w
        ORDER BY w.is_default DESC, w.name COLLATE NOCASE ASC
-    `).all();
+    `).all().map((w) => ({ ...w, color: w.color || COLORS[(w.id - 1) % COLORS.length] }));
   }
 
-  // ── Boards ─────────────────────────────────────────────────────────────────
-  listBoards(workspaceId) {
-    return this.db.prepare(`
-      SELECT b.*,
-             (SELECT COUNT(*) FROM clips c
-               WHERE c.board_id = b.id AND c.deleted_at IS NULL) AS clip_count
-        FROM boards b
-       WHERE b.workspace_id = ?
-       ORDER BY b.name COLLATE NOCASE ASC
-    `).all(workspaceId);
+  /** `id`, or the default workspace's when there is none with it. Asked on every copy, so without the counts. */
+  workspaceOrDefault(id) {
+    return this.db.prepare("SELECT id FROM workspaces WHERE id = ? OR is_default = 1 ORDER BY id = ? DESC LIMIT 1").get(id, id).id;
+  }
+
+  /** @returns {number} its id. Throws, saying why, when the name will not do. */
+  createWorkspace(name) {
+    const clean = this.workspaceName(name);
+    return this.db.prepare("INSERT INTO workspaces (name, slug) VALUES (?, ?)")
+      .run(clean, clean.toLowerCase()).lastInsertRowid;
+  }
+
+  /** @param {{name?: string, color?: string}} patch */
+  updateWorkspace(id, { name, color }) {
+    if (name !== undefined) {
+      const clean = this.workspaceName(name, id);
+      this.db.prepare("UPDATE workspaces SET name = ?, slug = ? WHERE id = ?").run(clean, clean.toLowerCase(), id);
+    }
+    if (/^#[0-9a-f]{6}$/i.test(color || "")) this.db.prepare("UPDATE workspaces SET color = ? WHERE id = ?").run(color, id);
+  }
+
+  workspaceName(name, id = 0) {
+    const clean = String(name).replace(/\s+/g, " ").trim().slice(0, WORKSPACE_NAME_MAX);
+    if (!clean) throw new Error("A workspace needs a name.");
+    if (this.db.prepare("SELECT 1 FROM workspaces WHERE (name = ? OR slug = ?) AND id <> ?").get(clean, clean, id)) {
+      throw new Error(`There is already a workspace called ${clean}.`);
+    }
+    return clean;
+  }
+
+  /** What deleting it would concern: clips, how many of them important, and what is in its Trash. */
+  workspaceContents(id) {
+    const rows = this.db.prepare(
+      "SELECT type, title, is_starred, is_pinned, deleted_at FROM clips WHERE workspace_id = ?").all(id);
+    const clips = rows.filter((r) => !r.deleted_at);
+    return { clips: clips.length, important: clips.filter(isImportant).length, trashed: rows.length - clips.length };
+  }
+
+  /** Its clips go to the default workspace, or with `trash` to that one's Trash. The default one stays. */
+  deleteWorkspace(id, { trash = false } = {}) {
+    this.atOnce(() => {
+      this.db.prepare(`
+        UPDATE clips SET workspace_id = (SELECT id FROM workspaces WHERE is_default = 1), board_id = NULL,
+               updated_at = strftime('%s','now')${trash ? ", deleted_at = COALESCE(deleted_at, strftime('%s','now'))" : ""}
+         WHERE workspace_id = ? AND workspace_id NOT IN (SELECT id FROM workspaces WHERE is_default = 1)
+      `).run(id);
+      this.db.prepare("DELETE FROM workspaces WHERE id = ? AND is_default = 0").run(id);
+    });
   }
 
   // ── Reading clips ──────────────────────────────────────────────────────────
@@ -349,7 +397,6 @@ class ClipDatabase {
     const params = [];
 
     if (opts.workspaceId) { where.push("c.workspace_id = ?"); params.push(opts.workspaceId); }
-    if (opts.boardId) { where.push("c.board_id = ?"); params.push(opts.boardId); }
 
     switch (opts.filter) {
       case "trash": where.push("c.deleted_at IS NOT NULL"); break;
@@ -605,14 +652,24 @@ class ClipDatabase {
     const stmt = this.db.prepare(
       "UPDATE clips SET deleted_at = strftime('%s','now') WHERE id = ? AND deleted_at IS NULL"
     );
-    this.db.transaction(() => { for (const id of ids) stmt.run(id); })();
+    this.atOnce(() => { for (const id of ids) stmt.run(id); });
   }
 
   restoreClips(ids) {
     const stmt = this.db.prepare(
       "UPDATE clips SET deleted_at = NULL, updated_at = strftime('%s','now') WHERE id = ?"
     );
-    this.db.transaction(() => { for (const id of ids) stmt.run(id); })();
+    this.atOnce(() => { for (const id of ids) stmt.run(id); });
+  }
+
+  /** A text may then have two cards on one day there: both stay. */
+  moveClips(ids, workspaceId) {
+    if (!this.db.prepare("SELECT 1 FROM workspaces WHERE id = ?").get(workspaceId)) {
+      throw new Error("That workspace is gone.");
+    }
+    const stmt = this.db.prepare(
+      "UPDATE clips SET workspace_id = ?, board_id = NULL, updated_at = strftime('%s','now') WHERE id = ?");
+    this.atOnce(() => { for (const id of ids) stmt.run(workspaceId, id); });
   }
 
   getTrashSummary({ workspaceId }) {
